@@ -18,10 +18,10 @@ import { useAuth } from '../../context/AuthContext';
 // Offline sync is dynamically imported when needed (see handleSaveExpense)
 import ExpenseBreakdownTab from './ExpenseBreakdownTab';
 import SettlementTab from './SettlementTab';
+import { CategoryManager } from '../../components/CategoryManager';
+import { SUPPORTED_CURRENCIES as CURRENCIES } from '../../lib/currency';
 
 interface Props { trip: Trip; }
-
-const CURRENCIES = ['HKD','TWD','JPY','KRW','USD','EUR','GBP','CNY','SGD','THB','MYR'];
 // Base64 adds roughly one third to the image size. Keep the prepared image well
 // below the Edge Function transport limit, especially for iPhone camera PNGs.
 const MAX_RECEIPT_BYTES = 2 * 1024 * 1024;
@@ -165,7 +165,7 @@ function SortableExpenseItem({ exp, trip, isSettled, settlingExpenseId, isRecent
 }
 
 export default function ExpensesTab({ trip }: Props) {
-  const { showToast, categories, fetchCategories, categoriesLoading } = useApp();
+  const { showToast, categories, fetchCategories } = useApp();
   const { user: currentUser } = useAuth();
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [tripMembers, setTripMembers] = useState<TripMember[]>([]);
@@ -212,11 +212,6 @@ export default function ExpensesTab({ trip }: Props) {
 
   // Category management
   const [showCategoryModal, setShowCategoryModal] = useState(false);
-  const [showAddCategory, setShowAddCategory] = useState(false);
-  const [newCat, setNewCat] = useState({ Main_Category: '', Sub_Category: '' });
-  const [addingCat, setAddingCat] = useState(false);
-  const [deleteCategory, setDeleteCategory] = useState<Category | null>(null);
-  const [deletingCat, setDeletingCat] = useState(false);
 
   // Collapsible date groups
   const [collapsedDates, setCollapsedDates] = useState<Set<string>>(new Set());
@@ -1211,109 +1206,19 @@ export default function ExpensesTab({ trip }: Props) {
         confirmText="確認刪除" loading={deletingExpense} />
 
       {/* 分類管理 Modal */}
-      <Modal open={showCategoryModal} onClose={() => setShowCategoryModal(false)} title="管理支出分類"
-        footer={
-          <Button variant="outline" onClick={() => setShowCategoryModal(false)}>關閉</Button>
-        }
+      <Modal
+        open={showCategoryModal}
+        onClose={() => setShowCategoryModal(false)}
+        title="管理支出分類"
+        footer={<Button variant="outline" onClick={() => setShowCategoryModal(false)}>關閉</Button>}
       >
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-slate-500">新增或停用支出分類（全域設定，所有行程共用）</p>
-            <Button size="sm" onClick={() => setShowAddCategory(true)}>
-              <Plus size={14} /> 新增
-            </Button>
-          </div>
-
-          {categoriesLoading ? (
-            <div className="flex justify-center py-4"><Spinner /></div>
-          ) : (
-            <div className="space-y-3 max-h-[50vh] overflow-y-auto">
-              {(() => {
-                const activeCats = categories.filter(c => String(c.Is_Active).toUpperCase() === 'TRUE');
-                const groups: Record<string, Category[]> = {};
-                activeCats.forEach(cat => {
-                  if (!groups[cat.Main_Category]) groups[cat.Main_Category] = [];
-                  groups[cat.Main_Category].push(cat);
-                });
-                return Object.keys(groups).length === 0 ? (
-                  <p className="text-sm text-slate-400 text-center py-3">尚無分類</p>
-                ) : (
-                  Object.entries(groups).map(([mainCat, subCats]) => (
-                    <div key={mainCat}>
-                      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">{mainCat}</p>
-                      <div className="flex flex-wrap gap-2">
-                        {subCats.map(cat => (
-                          <div key={cat.Category_ID} className="flex items-center gap-1 bg-slate-100 rounded-full px-3 py-1">
-                            <span className="text-sm text-slate-700">{cat.Sub_Category}</span>
-                            <button onClick={() => setDeleteCategory(cat)}
-                              className="text-slate-400 hover:text-red-500 transition-colors ml-1">
-                              <X size={12} />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))
-                );
-              })()}
-            </div>
-          )}
-        </div>
+        <CategoryManager
+          scrollable
+          description="新增或停用支出分類（全域設定，所有行程共用）"
+          addButtonVariant="primary"
+          addButtonLabel="新增"
+        />
       </Modal>
-
-      {/* 新增分類 Modal */}
-      <Modal open={showAddCategory} onClose={() => setShowAddCategory(false)} title="新增支出分類"
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setShowAddCategory(false)}>取消</Button>
-            <Button onClick={async () => {
-              if (!newCat.Main_Category.trim() || !newCat.Sub_Category.trim()) {
-                showToast('請填寫主分類和子分類', 'error');
-                return;
-              }
-              setAddingCat(true);
-              try {
-                const createRes = await api.createCategory(newCat);
-                if (!createRes.success) throw new Error(createRes.error);
-                showToast('分類已新增');
-                setShowAddCategory(false);
-                setNewCat({ Main_Category: '', Sub_Category: '' });
-                await fetchCategories();
-              } catch (e: unknown) {
-                showToast(e instanceof Error ? e.message : '新增失敗', 'error');
-              } finally {
-                setAddingCat(false);
-              }
-            }} loading={addingCat}>新增</Button>
-          </>
-        }
-      >
-        <div className="flex flex-col gap-4">
-          <Input label="主分類" required placeholder="例如：交通、餐飲、住宿" value={newCat.Main_Category}
-            onChange={e => setNewCat(c => ({ ...c, Main_Category: e.target.value }))} />
-          <Input label="子分類" required placeholder="例如：機票、午餐、Airbnb" value={newCat.Sub_Category}
-            onChange={e => setNewCat(c => ({ ...c, Sub_Category: e.target.value }))} />
-        </div>
-      </Modal>
-
-      {/* 停用分類確認 */}
-      <ConfirmDialog open={!!deleteCategory} onClose={() => setDeleteCategory(null)} onConfirm={async () => {
-        if (!deleteCategory) return;
-        setDeletingCat(true);
-        try {
-          const deactivateRes = await api.deactivateCategory(deleteCategory.Category_ID);
-          if (!deactivateRes.success) throw new Error(deactivateRes.error);
-          showToast('分類已停用');
-          setDeleteCategory(null);
-          await fetchCategories();
-        } catch (e: unknown) {
-          showToast(e instanceof Error ? e.message : '停用失敗', 'error');
-        } finally {
-          setDeletingCat(false);
-        }
-      }}
-        title="停用分類" message={`確定要停用分類「${deleteCategory?.Main_Category} / ${deleteCategory?.Sub_Category}」嗎？`}
-        confirmText="確認停用" loading={deletingCat} />
     </div>
   );
 }

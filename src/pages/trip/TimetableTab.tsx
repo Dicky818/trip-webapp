@@ -1,6 +1,8 @@
 import React, { useMemo, useRef, useEffect, useState } from 'react';
 import { ItineraryItem, Trip } from '../../api/supabaseApi';
 import { ChevronLeft, ChevronRight, Calendar } from 'lucide-react';
+import { getDayColor } from '../../lib/dayColors';
+import { formatTimeHHMM as formatTime } from '../../lib/date';
 
 interface Props {
   trip: Trip;
@@ -23,28 +25,6 @@ function parseTime(t: string): number {
   const m = parseInt(parts[1] || '0', 10);
   if (isNaN(h)) return -1;
   return h * 60 + m;
-}
-
-function formatTime(t: string): string {
-  if (!t) return '';
-  let s = t;
-  if (s.includes('T')) s = s.split('T')[1] || '';
-  const parts = s.split(':');
-  const h = String(parseInt(parts[0] || '0', 10)).padStart(2, '0');
-  const m = String(parseInt(parts[1] || '0', 10)).padStart(2, '0');
-  return `${h}:${m}`;
-}
-
-// Day colors matching MapTab
-const DAY_COLORS = [
-  '#2563eb', '#dc2626', '#16a34a', '#d97706', '#9333ea',
-  '#0891b2', '#db2777', '#65a30d', '#ea580c', '#7c3aed',
-  '#0284c7', '#be185d', '#15803d', '#b45309', '#6d28d9',
-  '#0e7490',
-];
-function getDayColor(day: number): string {
-  const idx = ((day - 1) % DAY_COLORS.length + DAY_COLORS.length) % DAY_COLORS.length;
-  return DAY_COLORS[idx];
 }
 
 // Hours to display: 00 to 23

@@ -17,49 +17,13 @@ import { useApp } from '../../context/AppContext';
 import MapTab from './MapTab';
 import TimetableTab from './TimetableTab';
 import TransportCard from './TransportCard';
-import { GOOGLE_MAPS_API_KEY } from '../../lib/googleMaps';
+import { loadGoogleMaps } from '../../lib/googleMaps';
 import { deriveDayFeasibility } from '../../lib/dayFeasibility';
+import { getDayColor } from '../../lib/dayColors';
+import { formatTimeHHMM as formatTimeDisplay, parseLocalDate } from '../../lib/date';
 import { DayLens, DayLoadBadge } from '../../components/DayLens';
 
-// Load Google Maps script once
-let googleMapsLoaded = false;
-let googleMapsLoading = false;
-const googleMapsCallbacks: (() => void)[] = [];
-function loadGoogleMaps(callback: () => void) {
-  if (googleMapsLoaded) { callback(); return; }
-  googleMapsCallbacks.push(callback);
-  if (googleMapsLoading) return;
-  googleMapsLoading = true;
-  const script = document.createElement('script');
-  script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_API_KEY}&libraries=places&language=zh-TW`;
-  script.async = true;
-  script.onload = () => {
-    googleMapsLoaded = true;
-    googleMapsLoading = false;
-    googleMapsCallbacks.forEach(cb => cb());
-    googleMapsCallbacks.length = 0;
-  };
-  document.head.appendChild(script);
-}
-
 interface Props { trip: Trip; focusToday?: boolean; focusLens?: boolean; focusItemIds?: string[]; }
-
-function formatTimeDisplay(t: string): string {
-  if (!t) return '';
-  let timeStr = t;
-  if (t.includes('T')) timeStr = t.split('T')[1] || '';
-  if (!timeStr.includes(':')) return t;
-  const parts = timeStr.split(':');
-  const h = String(parseInt(parts[0] || '0', 10)).padStart(2, '0');
-  const m = String(parseInt(parts[1] || '0', 10)).padStart(2, '0');
-  return `${h}:${m}`;
-}
-
-function parseLocalDate(d: string): Date {
-  const s = d.includes('T') ? d.slice(0, 10) : d;
-  const [y, m, day] = s.split('-').map(Number);
-  return new Date(y, m - 1, day);
-}
 
 function getTripDays(start: string, end: string): Array<{ day: number; date: string }> {
   const days: Array<{ day: number; date: string }> = [];
@@ -97,18 +61,6 @@ function getWeatherInfo(code: number): { icon: React.ReactNode; label: string; c
   if (code >= 85 && code <= 86) return { icon: <CloudSnow size={13} />, label: '陣雪', color: 'text-sky-400' };
   if (code >= 95 && code <= 99) return { icon: <CloudLightning size={13} />, label: '雷雨', color: 'text-purple-500' };
   return { icon: <Cloud size={13} />, label: '多雲', color: 'text-slate-400' };
-}
-
-// Day colors (matches MapTab)
-const DAY_COLORS = [
-  '#2563eb', '#dc2626', '#16a34a', '#d97706', '#9333ea',
-  '#0891b2', '#db2777', '#65a30d', '#ea580c', '#7c3aed',
-  '#0284c7', '#be185d', '#15803d', '#b45309', '#6d28d9',
-  '#0e7490',
-];
-function getDayColor(day: number): string {
-  const idx = ((day - 1) % DAY_COLORS.length + DAY_COLORS.length) % DAY_COLORS.length;
-  return DAY_COLORS[idx];
 }
 
 // Open Google Maps search for a place name (always use name-based search)

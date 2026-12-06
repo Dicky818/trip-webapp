@@ -3,7 +3,7 @@ import { RefreshCw, ArrowRight, Table2, Zap, BookOpen } from 'lucide-react';
 import { api, Trip, Settlement } from '../../api/supabaseApi';
 import { Button, EmptyState, Spinner, Card, Select } from '../../components/ui';
 
-const CURRENCIES = ['HKD', 'TWD', 'JPY', 'KRW', 'USD', 'EUR', 'GBP', 'CNY', 'SGD', 'THB', 'MYR'];
+import { SUPPORTED_CURRENCIES as CURRENCIES } from '../../lib/currency';
 const SETTLEMENT_CURRENCY_KEY = 'trip_settlement_currency';
 
 interface Props {

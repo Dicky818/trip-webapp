@@ -1,27 +1,21 @@
-import React, { useState, useEffect } from 'react';
-import { Settings, User, Tag, Plus, X, Check } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Settings, User, Tag, Check } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { api, Category } from '../api/supabaseApi';
-import { Button, Card, Input, Modal, ConfirmDialog, Spinner } from '../components/ui';
+import { api } from '../api/supabaseApi';
+import { CategoryManager } from '../components/CategoryManager';
+import { Button, Card, Input, Spinner } from '../components/ui';
 
 export default function SettingsPage() {
-  const { userProfile, fetchUserProfile, profileLoading, categories, fetchCategories, categoriesLoading, showToast } = useApp();
+  const { userProfile, fetchUserProfile, profileLoading, fetchCategories, showToast } = useApp();
 
   // Display name state
   const [displayNameInput, setDisplayNameInput] = useState('');
   const [savingName, setSavingName] = useState(false);
 
-  // Categories state
-  const [showAddCategory, setShowAddCategory] = useState(false);
-  const [newCat, setNewCat] = useState({ Main_Category: '', Sub_Category: '' });
-  const [addingCat, setAddingCat] = useState(false);
-  const [deleteCategory, setDeleteCategory] = useState<Category | null>(null);
-  const [deletingCat, setDeletingCat] = useState(false);
-
   useEffect(() => {
     fetchUserProfile();
     fetchCategories();
-  }, []);
+  }, [fetchUserProfile, fetchCategories]);
 
   useEffect(() => {
     if (userProfile) {
@@ -45,46 +39,6 @@ export default function SettingsPage() {
       setSavingName(false);
     }
   };
-
-  const handleAddCategory = async () => {
-    if (!newCat.Main_Category.trim() || !newCat.Sub_Category.trim()) return;
-    setAddingCat(true);
-    try {
-      await api.createCategory(newCat);
-      showToast('分類已新增');
-      setShowAddCategory(false);
-      setNewCat({ Main_Category: '', Sub_Category: '' });
-      await fetchCategories();
-    } catch (e: unknown) {
-      showToast(e instanceof Error ? e.message : '新增失敗', 'error');
-    } finally {
-      setAddingCat(false);
-    }
-  };
-
-  const handleDeactivateCategory = async () => {
-    if (!deleteCategory) return;
-    setDeletingCat(true);
-    try {
-      await api.deactivateCategory(deleteCategory.Category_ID);
-      showToast('分類已停用');
-      setDeleteCategory(null);
-      await fetchCategories();
-    } catch (e: unknown) {
-      showToast(e instanceof Error ? e.message : '停用失敗', 'error');
-    } finally {
-      setDeletingCat(false);
-    }
-  };
-
-  const activeCategories = categories.filter(c => String(c.Is_Active).toUpperCase() === 'TRUE');
-
-  // 按主分類分組
-  const categoryGroups: Record<string, Category[]> = {};
-  activeCategories.forEach(cat => {
-    if (!categoryGroups[cat.Main_Category]) categoryGroups[cat.Main_Category] = [];
-    categoryGroups[cat.Main_Category].push(cat);
-  });
 
   return (
     <div className="max-w-2xl mx-auto">
@@ -133,64 +87,12 @@ export default function SettingsPage() {
 
       {/* 支出分類管理 */}
       <Card className="p-5">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <Tag size={18} className="text-blue-600" />
-            <h2 className="font-semibold text-slate-900">支出分類</h2>
-          </div>
-          <Button size="sm" variant="outline" onClick={() => setShowAddCategory(true)}>
-            <Plus size={14} /> 新增分類
-          </Button>
+        <div className="flex items-center gap-2 mb-3">
+          <Tag size={18} className="text-blue-600" />
+          <h2 className="font-semibold text-slate-900">支出分類</h2>
         </div>
-
-        {categoriesLoading ? (
-          <div className="flex justify-center py-4"><Spinner /></div>
-        ) : (
-          <div className="space-y-3">
-            {Object.entries(categoryGroups).map(([mainCat, subCats]) => (
-              <div key={mainCat}>
-                <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">{mainCat}</p>
-                <div className="flex flex-wrap gap-2">
-                  {subCats.map(cat => (
-                    <div key={cat.Category_ID} className="flex items-center gap-1 bg-slate-100 rounded-full px-3 py-1">
-                      <span className="text-sm text-slate-700">{cat.Sub_Category}</span>
-                      <button onClick={() => setDeleteCategory(cat)}
-                        className="text-slate-400 hover:text-red-500 transition-colors ml-1">
-                        <X size={12} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-            {Object.keys(categoryGroups).length === 0 && (
-              <p className="text-sm text-slate-400 text-center py-3">尚無分類</p>
-            )}
-          </div>
-        )}
+        <CategoryManager description="全域設定，所有行程共用" addButtonVariant="outline" addButtonLabel="新增分類" />
       </Card>
-
-      {/* 新增分類 Modal */}
-      <Modal open={showAddCategory} onClose={() => setShowAddCategory(false)} title="新增支出分類"
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setShowAddCategory(false)}>取消</Button>
-            <Button onClick={handleAddCategory} loading={addingCat}>新增</Button>
-          </>
-        }
-      >
-        <div className="flex flex-col gap-4">
-          <Input label="主分類" required placeholder="例如：交通、餐飲" value={newCat.Main_Category}
-            onChange={e => setNewCat(c => ({ ...c, Main_Category: e.target.value }))} />
-          <Input label="子分類" required placeholder="例如：機票、午餐" value={newCat.Sub_Category}
-            onChange={e => setNewCat(c => ({ ...c, Sub_Category: e.target.value }))} />
-        </div>
-      </Modal>
-
-      {/* 停用分類確認 */}
-      <ConfirmDialog open={!!deleteCategory} onClose={() => setDeleteCategory(null)} onConfirm={handleDeactivateCategory}
-        title="停用分類" message={`確定要停用分類「${deleteCategory?.Main_Category} / ${deleteCategory?.Sub_Category}」嗎？`}
-        confirmText="確認停用" loading={deletingCat} />
     </div>
   );
 }

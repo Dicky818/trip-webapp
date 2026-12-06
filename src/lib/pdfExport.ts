@@ -6,6 +6,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Trip, Expense, ItineraryItem, Flight, Accommodation, TripMember, Settlement } from '../api/supabaseApi';
+import { formatDateSlash } from './date';
 
 interface ExportData {
   trip: Trip;
@@ -68,13 +69,7 @@ function formatAmount(amount: string | number, currency: string): string {
 
 // Helper: format date
 function formatDate(dateStr: string): string {
-  if (!dateStr) return '-';
-  try {
-    const d = new Date(dateStr);
-    return d.toLocaleDateString('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit' });
-  } catch {
-    return dateStr;
-  }
+  return formatDateSlash(dateStr) || '-';
 }
 
 export async function generateTravelBooklet(data: ExportData): Promise<void> {

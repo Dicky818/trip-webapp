@@ -11,6 +11,11 @@
 - **工具卡片精簡整併**：將行程工具頁由 10 張重疊卡片整併為 01–07 共 7 張無重複目的地的卡片（`TripDetailPage.tsx`、`AITab.tsx`）
 - **專案目錄與文件梳理**：將根目錄 29 份歷史規格、研究與驗證文件分類歸檔至 `docs/specs/`、`docs/research/` 與 `docs/archive/validations/`；重寫正式 `README.md`
 - **套件管理器統一**：統一採用 `npm` 與 `package-lock.json`，更新 `package.json` 版本至 `0.9.0` 並新增 `test`、`test:watch`、`typecheck` 指令
+- **Phase 2 去重整併**：
+  - 於 `src/lib/googleMaps.ts` 建立單例 `loadGoogleMaps()` 並由 `ItineraryTab`、`MapTab`、`TransportCard` 共用，避免切換分頁重複插入 Google Maps `<script>` 與金鑰不一致
+  - 抽離共用日期工具 `src/lib/date.ts`、行程日期色盤 `src/lib/dayColors.ts`，並將全站 5 處幣別陣列統一改由 `src/lib/currency.ts` 的 `SUPPORTED_CURRENCIES` 匯入
+  - 抽離共用 `<CategoryManager />` 元件整合 `SettingsPage` 與 `ExpensesTab` 重複的分類管理介面
+  - 抽離 `supabase/functions/_shared/gemini.ts` 整合 `ai-advice` 與 `receipt-analysis` 共用的 CORS、逾時請求與重試延遲邏輯
 
 ### Fixed
 - 修復 `InfoTab` 內點擊健康卡／出發前包按鈕時因缺少 `/tool/:toolNumber` 而退回卡片選單的深層導覽問題（`TripDetailPage.tsx`）

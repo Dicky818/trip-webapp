@@ -1,11 +1,12 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  corsHeaders,
+  fetchWithTimeout,
+  providerRetryDelayMs,
+  waitWithAbort,
+} from '../_shared/gemini.ts';
 
-const ALLOWED_ORIGINS = [
-  'https://dicky818.github.io',
-  'http://localhost:5173',
-  'http://localhost:3000',
-];
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ALLOWED_CURRENCIES = new Set(['HKD', 'TWD', 'JPY', 'KRW', 'USD', 'EUR', 'GBP', 'CNY', 'SGD', 'THB', 'MYR']);
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
@@ -24,61 +25,12 @@ type ReceiptResult = {
   confidence: 'high' | 'medium' | 'low';
 };
 
-function corsHeaders(origin: string | null) {
-  const allowed = origin && ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
-  return {
-    'Access-Control-Allow-Origin': allowed,
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Vary': 'Origin',
-  };
-}
-
 function json(body: Record<string, unknown>, status: number, headers: Record<string, string>) {
   return new Response(JSON.stringify(body), { status, headers: { ...headers, 'Content-Type': 'application/json' } });
 }
 
-async function waitWithAbort(milliseconds: number, signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) return false;
-  return await new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve(true);
-    }, milliseconds);
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
-async function fetchGeminiWithTimeout(url: string, init: RequestInit, requestSignal: AbortSignal): Promise<Response> {
-  const controller = new AbortController();
-  const abortFromClient = () => controller.abort();
-  if (requestSignal.aborted) throw new DOMException('Client disconnected', 'AbortError');
-  requestSignal.addEventListener('abort', abortFromClient, { once: true });
-  const timeout = setTimeout(() => controller.abort(), 12_000);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timeout);
-    requestSignal.removeEventListener('abort', abortFromClient);
-  }
-}
-
-function providerRetryDelayMs(response: Response, body: string, fallbackMs: number): number {
-  const headerSeconds = Number(response.headers.get('retry-after'));
-  if (Number.isFinite(headerSeconds) && headerSeconds > 0) {
-    return Math.min(20_000, Math.max(500, Math.round(headerSeconds * 1000)));
-  }
-  const retryMatch = body.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/)
-    || body.match(/retry in\s+(\d+(?:\.\d+)?)s/i);
-  const bodySeconds = retryMatch ? Number(retryMatch[1]) : NaN;
-  return Number.isFinite(bodySeconds) && bodySeconds > 0
-    ? Math.min(20_000, Math.max(500, Math.round(bodySeconds * 1000)))
-    : fallbackMs;
-}
+const fetchGeminiWithTimeout = (url: string, init: RequestInit, requestSignal: AbortSignal) =>
+  fetchWithTimeout(url, init, requestSignal, 12_000);
 
 function cleanText(value: unknown, maxLength: number): string | null {
   if (typeof value !== 'string') return null;

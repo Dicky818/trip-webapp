@@ -9,16 +9,12 @@ import { Plane, Calendar, Trash2, MapPin, Share2, Users, Link2, Copy, Check, Arr
 import { useApp } from '../context/AppContext';
 import { api, Trip } from '../api/supabaseApi';
 import { Button, Card, Modal, Input, Select, EmptyState, ConfirmDialog, Spinner } from '../components/ui';
-
-const CURRENCIES = ['HKD','TWD','JPY','KRW','USD','EUR','GBP','CNY','SGD','THB','MYR'];
+import { SUPPORTED_CURRENCIES as CURRENCIES } from '../lib/currency';
+import { dateOnly, parseLocalDate } from '../lib/date';
 
 type TripForm = Pick<Trip, 'Trip_Name' | 'Start_Date' | 'End_Date' | 'Base_Currency'>;
 
 const EMPTY_TRIP_FORM: TripForm = { Trip_Name: '', Start_Date: '', End_Date: '', Base_Currency: 'HKD' };
-
-function dateOnly(value: string) {
-  return String(value || '').slice(0, 10);
-}
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -198,16 +194,13 @@ export default function HomePage() {
 
   const getDuration = (start: string, end: string) => {
     if (!start || !end) return '';
-    const parseDate = (d: string) => { const s = d.includes('T') ? d.slice(0, 10) : d; const [y, m, day] = s.split('-').map(Number); return new Date(y, m - 1, day); };
-    const days = Math.round((parseDate(end).getTime() - parseDate(start).getTime()) / 86400000) + 1;
+    const days = Math.round((parseLocalDate(end).getTime() - parseLocalDate(start).getTime()) / 86400000) + 1;
     return `${days} 天`;
   };
 
   const formatDate = (d: string) => {
     if (!d) return '';
-    const dateStr = d.includes('T') ? d.slice(0, 10) : d;
-    const [y, m, day] = dateStr.split('-').map(Number);
-    return new Date(y, m - 1, day).toLocaleDateString('zh-TW', { year: 'numeric', month: 'long', day: 'numeric' });
+    return parseLocalDate(d).toLocaleDateString('zh-TW', { year: 'numeric', month: 'long', day: 'numeric' });
   };
 
   const activeTrips = trips.filter(t => t.Status !== 'Deleted' && !t.Deleted_At);
@@ -431,10 +424,9 @@ interface TripCardProps {
 }
 
 function getTripStatus(start: string, end: string): { label: string; color: string; daysText: string } {
-  const parseDate = (d: string) => { const s = d.includes('T') ? d.slice(0, 10) : d; const [y, m, day] = s.split('-').map(Number); return new Date(y, m - 1, day); };
   const now = new Date(); now.setHours(0, 0, 0, 0);
-  const startDate = parseDate(start);
-  const endDate = parseDate(end);
+  const startDate = parseLocalDate(start);
+  const endDate = parseLocalDate(end);
   const diffStart = Math.ceil((startDate.getTime() - now.getTime()) / 86400000);
   const diffEnd = Math.ceil((endDate.getTime() - now.getTime()) / 86400000);
   if (diffStart > 0) {

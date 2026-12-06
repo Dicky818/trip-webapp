@@ -2,8 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Train, Car, PersonStanding, Bike, RefreshCw, ChevronDown, ChevronUp, AlertCircle, Navigation } from 'lucide-react';
 import { ItineraryItem } from '../../api/supabaseApi';
 import { supabase } from '../../lib/supabase';
-
-const GOOGLE_ROUTES_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string) || '';
+import { GOOGLE_MAPS_API_KEY as GOOGLE_ROUTES_API_KEY } from '../../lib/googleMaps';
 const CACHE_TTL_DAYS = 30;
 const DAILY_API_LIMIT = 300;
 const DAILY_LIMIT_KEY = 'transport_api_daily';

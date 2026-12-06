@@ -8,6 +8,8 @@ import { ArrowLeft, Plane, Map, DollarSign, Sparkles, Edit2, Check, X, Package, 
 import { useApp } from '../../context/AppContext';
 import { api, Trip } from '../../api/supabaseApi';
 import { Button, Spinner, Input, Select } from '../../components/ui';
+import { SUPPORTED_CURRENCIES as CURRENCIES } from '../../lib/currency';
+import { formatDateZh as formatDate, parseLocalDate as parseD } from '../../lib/date';
 
 // Lazy-loaded tab components for code splitting
 const InfoTab = React.lazy(() => import('./InfoTab'));
@@ -15,8 +17,6 @@ const ItineraryTab = React.lazy(() => import('./ItineraryTab'));
 const ExpensesTab = React.lazy(() => import('./ExpensesTab'));
 const AITab = React.lazy(() => import('./AITab'));
 const PackingListTab = React.lazy(() => import('./PackingListTab'));
-
-const CURRENCIES = ['HKD','TWD','JPY','KRW','USD','EUR','GBP','CNY','SGD','THB','MYR'];
 
 const TABS = [
   { id: 'info', number: '01', label: '概覽', shortLabel: '概覽', emoji: '🧭', description: '掌握今天與下一站', icon: <Plane size={17} /> },
@@ -122,13 +122,6 @@ export default function TripDetailPage() {
     }
   };
 
-  const formatDate = (d: string) => {
-    if (!d) return '';
-    const dateStr = d.includes('T') ? d.slice(0, 10) : d;
-    const [y, m, day] = dateStr.split('-').map(Number);
-    return new Date(y, m - 1, day).toLocaleDateString('zh-TW', { year: 'numeric', month: 'short', day: 'numeric' });
-  };
-
   if (loading) {
     return <div className="flex justify-center py-20"><Spinner size="lg" /></div>;
   }
@@ -142,7 +135,6 @@ export default function TripDetailPage() {
     );
   }
 
-  const parseD = (d: string) => { const s = d.includes('T') ? d.slice(0, 10) : d; const [y, m, day] = s.split('-').map(Number); return new Date(y, m - 1, day); };
   const now = new Date(); now.setHours(0, 0, 0, 0);
   const startDate = parseD(trip.Start_Date);
   const endDate = parseD(trip.End_Date);

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { MapPin, AlertTriangle, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { ItineraryItem, Trip } from '../../api/supabaseApi';
 import { supabase } from '../../lib/supabase';
-import { GOOGLE_MAPS_API_KEY } from '../../lib/googleMaps';
+import { loadGoogleMaps } from '../../lib/googleMaps';
+import { getDayColor } from '../../lib/dayColors';
 
 // Decode Google encoded polyline to lat/lng array
 function decodePolyline(encoded: string): Array<{ lat: number; lng: number }> {
@@ -79,41 +80,6 @@ interface GeoResult {
   lat?: number;
   lng?: number;
   source?: 'manual' | 'geocode';
-}
-
-// Day colors for All view - 16 distinct colors
-const DAY_COLORS = [
-  '#2563eb', '#dc2626', '#16a34a', '#d97706', '#7c3aed',
-  '#0891b2', '#db2777', '#65a30d', '#ea580c', '#0284c7',
-  '#9333ea', '#059669', '#b45309', '#e11d48', '#0d9488',
-  '#4f46e5',
-];
-
-function getDayColor(day: number): string {
-  const idx = ((day - 1) % DAY_COLORS.length + DAY_COLORS.length) % DAY_COLORS.length;
-  return DAY_COLORS[idx];
-}
-
-// Load Google Maps script once
-let googleMapsLoaded = false;
-let googleMapsLoading = false;
-const googleMapsCallbacks: (() => void)[] = [];
-function loadGoogleMaps(callback: () => void) {
-  if (googleMapsLoaded) { callback(); return; }
-  googleMapsCallbacks.push(callback);
-  if (googleMapsLoading) return;
-  googleMapsLoading = true;
-  const script = document.createElement('script');
-  script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_API_KEY}&libraries=places,geocoding&language=zh-TW`;
-  script.async = true;
-  script.defer = true;
-  script.onload = () => {
-    googleMapsLoaded = true;
-    googleMapsLoading = false;
-    googleMapsCallbacks.forEach(cb => cb());
-    googleMapsCallbacks.length = 0;
-  };
-  document.head.appendChild(script);
 }
 
 async function geocodeWithGoogle(query: string): Promise<{ lat: number; lng: number } | null> {

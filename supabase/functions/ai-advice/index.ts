@@ -1,22 +1,11 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-
-// ── CORS: only allow the production origin and local dev ─────────────────────
-const ALLOWED_ORIGINS = [
-  'https://dicky818.github.io',
-  'http://localhost:5173',
-  'http://localhost:3000',
-];
-
-function corsHeaders(origin: string | null) {
-  const allowed = origin && ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
-  return {
-    'Access-Control-Allow-Origin': allowed,
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Vary': 'Origin',
-  };
-}
+import {
+  corsHeaders,
+  fetchWithTimeout,
+  providerRetryDelayMs as sharedProviderRetryDelayMs,
+  waitWithAbort,
+} from '../_shared/gemini.ts';
 
 // ── In-memory rate limiter (fast path — still useful as first line of defense) ─
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
@@ -67,47 +56,11 @@ function sanitisePrompt(raw: string): string {
     .slice(0, 4000); // hard cap
 }
 
-async function waitWithAbort(milliseconds: number, signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) return false;
-  return await new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve(true);
-    }, milliseconds);
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-}
+const fetchGeminiWithTimeout = (url: string, init: RequestInit, requestSignal: AbortSignal) =>
+  fetchWithTimeout(url, init, requestSignal, 20_000);
 
-async function fetchGeminiWithTimeout(url: string, init: RequestInit, requestSignal: AbortSignal): Promise<Response> {
-  const controller = new AbortController();
-  const abortFromClient = () => controller.abort();
-  if (requestSignal.aborted) throw new DOMException('Client disconnected', 'AbortError');
-  requestSignal.addEventListener('abort', abortFromClient, { once: true });
-  const timeout = setTimeout(() => controller.abort(), 20_000);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timeout);
-    requestSignal.removeEventListener('abort', abortFromClient);
-  }
-}
-
-function providerRetryDelayMs(response: Response, body: string, fallbackMs: number): number {
-  const headerSeconds = Number(response.headers.get('retry-after'));
-  if (Number.isFinite(headerSeconds) && headerSeconds > 0) {
-    return Math.min(20_000, Math.max(650, Math.round(headerSeconds * 1000)));
-  }
-  const retryMatch = body.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/)
-    || body.match(/retry in\s+(\d+(?:\.\d+)?)s/i);
-  const bodySeconds = retryMatch ? Number(retryMatch[1]) : NaN;
-  return Number.isFinite(bodySeconds) && bodySeconds > 0
-    ? Math.min(20_000, Math.max(650, Math.round(bodySeconds * 1000)))
-    : fallbackMs;
-}
+const providerRetryDelayMs = (response: Response, body: string, fallbackMs: number) =>
+  sharedProviderRetryDelayMs(response, body, fallbackMs, 650);
 
 serve(async (req) => {
   const origin = req.headers.get('Origin');

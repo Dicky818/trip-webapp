@@ -9,21 +9,7 @@ import { EmptyState, Spinner, Badge } from '../../components/ui';
 import { useApp } from '../../context/AppContext';
 import TripHealthCard from '../../components/TripHealthCard';
 import DeparturePackageCard from '../../components/DeparturePackageCard';
-
-// 只取日期部分
-function formatDateOnly(d: string): string {
-  if (!d) return '';
-  return d.includes('T') ? d.slice(0, 10) : d;
-}
-
-// 格式化時間顯示
-function formatTime(t: string): string {
-  if (!t) return '';
-  const parts = t.split(':');
-  const h = String(parseInt(parts[0] || '0', 10)).padStart(2, '0');
-  const m = String(parseInt(parts[1] || '0', 10)).padStart(2, '0');
-  return `${h}:${m}`;
-}
+import { dateOnly as formatDateOnly, formatTimeHHMM as formatTime } from '../../lib/date';
 
 // Flight category keywords
 const FLIGHT_KEYWORDS = ['機票', '航班', '飛機', 'flight'];
