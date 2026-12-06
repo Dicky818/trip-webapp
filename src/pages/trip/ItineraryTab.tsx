@@ -295,7 +295,7 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
           lat = parseFloat(String(firstWithCoords.Lat));
           lng = parseFloat(String(firstWithCoords.Lng));
         }
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&daily=weathercode,temperature_2m_max,temperature_2m_min&timezone=Asia%2FTokyo&start_date=${trip.Start_Date.slice(0, 10)}&end_date=${trip.End_Date.slice(0, 10)}`;
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&daily=weathercode,temperature_2m_max,temperature_2m_min&timezone=auto&start_date=${trip.Start_Date.slice(0, 10)}&end_date=${trip.End_Date.slice(0, 10)}`;
         const res = await fetch(url);
         if (!res.ok) return;
         const json = await res.json();

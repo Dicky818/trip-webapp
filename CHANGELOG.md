@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+---
+
+## [0.10.0] - 2026-12-06
+
+### Added
+- **GitHub Actions CI**：新增 `.github/workflows/ci.yml`，於每次推送或 PR 至 `main` 自動執行 `typecheck`、Vitest 測試與 `build`
+- **打包清單雲端同步**：新增 `supabase/migrations/20261206_packing_items.sql` 資料表與 RLS，升級 `PackingListTab` 支援 Supabase 雲端同步與 `localStorage` 離線快取自動降級
+
 ### Changed
 - **工具卡片精簡整併**：將行程工具頁由 10 張重疊卡片整併為 01–07 共 7 張無重複目的地的卡片（`TripDetailPage.tsx`、`AITab.tsx`）
 - **專案目錄與文件梳理**：將根目錄 29 份歷史規格、研究與驗證文件分類歸檔至 `docs/specs/`、`docs/research/` 與 `docs/archive/validations/`；重寫正式 `README.md`
@@ -16,6 +24,11 @@
   - 抽離共用日期工具 `src/lib/date.ts`、行程日期色盤 `src/lib/dayColors.ts`，並將全站 5 處幣別陣列統一改由 `src/lib/currency.ts` 的 `SUPPORTED_CURRENCIES` 匯入
   - 抽離共用 `<CategoryManager />` 元件整合 `SettingsPage` 與 `ExpensesTab` 重複的分類管理介面
   - 抽離 `supabase/functions/_shared/gemini.ts` 整合 `ai-advice` 與 `receipt-analysis` 共用的 CORS、逾時請求與重試延遲邏輯
+- **Phase 3 模組拆分與體驗升級**：
+  - 拆分巨型 `supabaseApi.ts`：抽離 `src/types/trip.ts`、`src/lib/flightDuration.ts`、`src/lib/settlement.ts`、`src/lib/exchangeRate.ts`（並維持原有 export 向後相容）；移除 `generateAIAdvice` 硬編碼 URL/Key
+  - 拆分 `ExpensesTab.tsx`：抽離 `src/lib/receiptImage.ts` 與 `src/pages/trip/components/SortableExpenseItem.tsx`
+  - 對齊 `useDeparturePackage.ts` 出發前包資料來源，當舊表為空時自動由 `expenses` 表補齊航班與住宿摘要
+  - 將 Google Fonts 載入由 CSS `@import` 移至 `index.html` `<link>` 消除建置警告；統一 `theme-color` 為 `#111111`；天氣 API 改為 `timezone=auto` 支援全球目的地
 
 ### Fixed
 - 修復 `InfoTab` 內點擊健康卡／出發前包按鈕時因缺少 `/tool/:toolNumber` 而退回卡片選單的深層導覽問題（`TripDetailPage.tsx`）

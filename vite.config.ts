@@ -18,7 +18,7 @@ export default defineConfig({
         name: '旅遊規劃',
         short_name: '旅遊規劃',
         description: '旅行行程規劃與費用管理',
-        theme_color: '#1e40af',
+        theme_color: '#111111',
         background_color: '#ffffff',
         display: 'standalone',
         orientation: 'portrait',

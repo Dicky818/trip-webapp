@@ -4,298 +4,49 @@
 // ============================================================
 
 import { supabase } from '../lib/supabase';
+import type {
+  Accommodation,
+  Booking,
+  Category,
+  DayAccommodation,
+  Expense,
+  Flight,
+  FlightSegment,
+  ItineraryAlternative,
+  ItineraryItem,
+  Member,
+  PackingItem,
+  ReceiptAnalysis,
+  Settlement,
+  Trip,
+  TripCollaborator,
+  TripMember,
+  UserProfile,
+} from '../types/trip';
+import { calculateFlightDuration, normalizeFlightSegments } from '../lib/flightDuration';
+import { calcSettlement } from '../lib/settlement';
+import { fetchExchangeRate, fetchHistoricalExchangeRate, fetchLiveExchangeRate } from '../lib/exchangeRate';
 
-// ── Types ──────────────────────────────────────────────────
-export interface Trip {
-  Trip_ID: string;
-  Trip_Name: string;
-  Start_Date: string;
-  End_Date: string;
-  Base_Currency: string;
-  Created_At: string;
-  Updated_At: string;
-  Status: string;
-  Share_Code?: string;
-  Owner_Display_Name?: string;
-  Traveler_Names?: string[];
-  Deleted_At?: string | null;
-  // Share_Password removed — column dropped from DB for security
-  Is_Owner?: boolean;
-}
-
-export interface TripCollaborator {
-  id: string;
-  trip_id: string;
-  user_id: string;
-  role: 'owner' | 'collaborator';
-  joined_at: string;
-  display_name?: string;
-}
-
-export interface UserProfile {
-  User_ID: string;
-  Display_Name: string;
-  Created_At: string;
-  Updated_At: string;
-}
-
-export interface FlightSegment {
-  direction?: string;
-  route: string;
-  date: string;
-  departureTime: string;
-  arrivalTime: string;
-  arrivalDate?: string;
-  departureTimeZoneOffset?: number | string;
-  arrivalTimeZoneOffset?: number | string;
-  duration: string;
-  flightNo: string;
-}
-
-export function calculateFlightDuration(departureDate: string, departureTime: string, arrivalDate: string, arrivalTime: string, departureOffset?: number | string, arrivalOffset?: number | string): string {
-  if (!departureTime || !arrivalTime || departureOffset === undefined || departureOffset === '' || arrivalOffset === undefined || arrivalOffset === '') return '';
-  const start = new Date(`${departureDate || '1970-01-01'}T${departureTime}:00`).getTime();
-  let end = new Date(`${arrivalDate || departureDate || '1970-01-01'}T${arrivalTime}:00`).getTime();
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return '';
-  if (end < start) end += 24 * 60 * 60 * 1000;
-  const offsetHours = Number(arrivalOffset || 0) - Number(departureOffset || 0);
-  const minutes = Math.max(0, Math.round((end - start) / 60000 - offsetHours * 60));
-  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m`;
-}
-
-function normalizeFlightSegments(detail: Record<string, unknown>): FlightSegment[] {
-  const rawSegments = Array.isArray(detail.segments) ? detail.segments : [];
-  if (rawSegments.length > 0) return rawSegments.map((segment: any, index) => ({
-    direction: String(segment.direction || (index === 0 ? '去程' : '轉機')),
-    route: String(segment.route || ''),
-    date: String(segment.date || detail.flight_date || ''),
-    arrivalDate: String(segment.arrivalDate || segment.arrival_date || segment.date || detail.flight_date || ''),
-    departureTime: String(segment.departureTime || segment.departure_time || ''),
-    arrivalTime: String(segment.arrivalTime || segment.arrival_time || ''),
-    departureTimeZoneOffset: segment.departureTimeZoneOffset ?? segment.departure_offset,
-    arrivalTimeZoneOffset: segment.arrivalTimeZoneOffset ?? segment.arrival_offset,
-    duration: String(segment.duration || ''),
-    flightNo: String(segment.flightNo || segment.flight_no || ''),
-  }));
-  if (!detail.flight_no && !detail.departure_location && !detail.arrival_location) return [];
-  const firstDate = String(detail.flight_date || '');
-  const segments: FlightSegment[] = [{
-    direction: '去程',
-    route: [detail.departure_location, detail.arrival_location].filter(Boolean).join('→'),
-    date: firstDate,
-    arrivalDate: firstDate,
-    departureTime: String(detail.departure_time || ''),
-    arrivalTime: String(detail.landing_time || detail.arrival_time || ''),
-    departureTimeZoneOffset: undefined,
-    arrivalTimeZoneOffset: undefined,
-    duration: '',
-    flightNo: String(detail.flight_no || ''),
-  }];
-  if (detail.arrival_date || detail.arrival_time || detail.return_landing_time) segments.push({
-    direction: '回程',
-    route: [detail.arrival_location, detail.departure_location].filter(Boolean).join('→'),
-    date: String(detail.arrival_date || ''),
-    arrivalDate: String(detail.arrival_date || ''),
-    departureTime: String(detail.arrival_time || ''),
-    arrivalTime: String(detail.return_landing_time || ''),
-    departureTimeZoneOffset: undefined,
-    arrivalTimeZoneOffset: undefined,
-    duration: '',
-    flightNo: String(detail.flight_no || ''),
-  });
-  return segments.map(segment => ({ ...segment, duration: calculateFlightDuration(segment.date, segment.departureTime, segment.arrivalDate || segment.date, segment.arrivalTime, segment.departureTimeZoneOffset, segment.arrivalTimeZoneOffset) }));
-}
-
-export interface Flight {
-  Flight_ID: string;
-  Trip_ID: string;
-  Flight_No: string;
-  Flight_Date: string;
-  Airline: string;
-  Departure_Location: string;
-  Arrival_Location: string;
-  Departure_Time: string;
-  Arrival_Time: string;
-  Arrival_Date: string;
-  Duration: string;
-  Status: string;
-  Source_Type: string;
-  Attachment: string;
-  Created_At: string;
-  Updated_At: string;
-}
-
-export interface Accommodation {
-  Accommodation_ID: string;
-  Trip_ID: string;
-  Name: string;
-  Address: string;
-  Check_In_Date: string;
-  Check_Out_Date: string;
-  Price: string | number;
-  Attachment: string;
-  Created_At: string;
-  Updated_At: string;
-}
-
-export interface Booking {
-  Booking_ID: string;
-  Trip_ID: string;
-  Booking_Name: string;
-  Booking_Type: string;
-  Location: string;
-  Date: string;
-  Price: string | number;
-  Attachment: string;
-  Created_At: string;
-  Updated_At: string;
-}
-
-export interface ItineraryItem {
-  Itinerary_ID: string;
-  Trip_ID: string;
-  Day_Number: string | number;
-  Date: string;
-  Time: string;
-  Activity_Name?: string;
-  Activity: string;
-  Note?: string;
-  Location?: string;
-  Sort_Order: string | number;
-  Created_At: string;
-  Updated_At: string;
-  Lat?: string | number;
-  Lng?: string | number;
-}
-
-export interface ItineraryAlternative {
-  Alt_ID: string;
-  Trip_ID: string;
-  Day_Number: number;
-  Time?: string;
-  Activity: string;
-  Activity_Name?: string;
-  Note?: string;
-  Location?: string;
-  Lat?: number;
-  Lng?: number;
-  Created_At: string;
-}
-
-export interface DayAccommodation {
-  Day_Accommodation_ID: string;
-  Trip_ID: string;
-  Day_Number: string | number;
-  Date: string;
-  Accommodation_ID: string;
-  Created_At: string;
-  Updated_At: string;
-}
-
-export interface Expense {
-  Expense_ID: string;
-  Trip_ID: string;
-  Date: string;
-  Main_Category: string;
-  Sub_Category: string;
-  Note: string;
-  Original_Amount: string | number;
-  Currency: string;
-  Exchange_Rate: string | number;
-  Base_Amount: string | number;
-  Payer: string;
-  Payer_ID?: string | null;  // UUID reference to user_profiles.id
-  Splitters: string;
-  Splitter_IDs?: string[];  // UUID[] references to user_profiles.id
-  Is_Settled?: string | boolean;
-  // Flight-specific fields
-  Flight_No?: string;
-  Airline?: string;
-  Departure_Location?: string;
-  Arrival_Location?: string;
-  Flight_Date?: string;
-  Departure_Time?: string;
-  Landing_Time?: string;
-  Arrival_Date?: string;
-  Arrival_Time?: string;
-  Return_Landing_Time?: string;
-  Flight_Status?: string;
-  Flight_Segments?: FlightSegment[];
-  // Accommodation-specific fields
-  Accommodation_Name?: string;
-  Accommodation_Address?: string;
-  Check_In_Date?: string;
-  Check_Out_Date?: string;
-  // Rail pass fields
-  Rail_Start_Date?: string;
-  Rail_End_Date?: string;
-  Rail_Order_No?: string;
-  Rail_Platform?: string;
-  // Rental-car fields
-  Rental_Pickup_Date?: string;
-  Rental_Return_Date?: string;
-  // Insurance fields
-  Insurance_Start_Date?: string;
-  Insurance_End_Date?: string;
-  // Booking flag
-  Is_Booking?: boolean;
-  Created_At: string;
-  Updated_At: string;
-}
-
-export interface Category {
-  Category_ID: string;
-  Main_Category: string;
-  Sub_Category: string;
-  Is_Active: string;
-  Created_At: string;
-  Updated_At: string;
-}
-
-export interface ReceiptAnalysis {
-  merchant: string | null;
-  date: string | null;
-  currency: string | null;
-  amount: number | null;
-  mainCategory: string | null;
-  subCategory: string | null;
-  note: string | null;
-  confidence: 'high' | 'medium' | 'low';
-}
-
-export interface Member {
-  Member_ID: string;
-  Member_Name: string;
-  Is_Active: string;
-  Created_At: string;
-  Updated_At: string;
-}
-
-// TripMember now maps to trip_collaborators + user_profiles
-// Member_ID = user_id, Member_Name = display_name
-export interface TripMember {
-  Trip_Member_ID: string;  // collaborator record id (or 'owner-{trip_id}' for owner)
-  Trip_ID: string;
-  Member_ID: string;        // user_id
-  Member_Name: string;      // display_name from user_profiles
-  Is_Owner: boolean;
-  Created_At: string;
-}
-
-export interface Settlement {
-  displayCurrency?: string;
-  missingRateExpenses?: Array<{ expenseId: string; date: string; from: string; to: string }>;
-  totalExpenseCount?: number;
-  resolvedExpenseCount?: number;
-  totalBase: number;
-  categoryStats: Record<string, number>;
-  memberBalances: Record<string, number>;
-  memberPaid: Record<string, number>;
-  memberOwed: Record<string, number>;
-  settlements: Array<{ from: string; to: string; amount: number }>;
-  // rawDebts[from][to] = total amount 'from' owes 'to' (before optimisation)
-  rawDebts: Record<string, Record<string, number>>;
-}
+export type {
+  Accommodation,
+  Booking,
+  Category,
+  DayAccommodation,
+  Expense,
+  Flight,
+  FlightSegment,
+  ItineraryAlternative,
+  ItineraryItem,
+  Member,
+  PackingItem,
+  ReceiptAnalysis,
+  Settlement,
+  Trip,
+  TripCollaborator,
+  TripMember,
+  UserProfile,
+};
+export { calculateFlightDuration };
 
 // ── Row mappers (DB columns → App interface) ───────────────
 
@@ -462,144 +213,6 @@ function ok<T>(data: T): { success: true; data: T } {
 }
 function err(msg: string): { success: false; error: string } {
   return { success: false, error: msg };
-}
-
-// ── Settlement calculation (client-side) ───────────────────
-function calcSettlement(expenses: Expense[], members: string[], memberIdToName?: Record<string, string>, amountOverrides?: Map<string, number>, displayCurrency?: string, missingRateExpenses: Settlement['missingRateExpenses'] = []): Settlement {
-  const amountFor = (expense: Expense) => amountOverrides?.get(expense.Expense_ID) ?? Number(expense.Base_Amount || 0);
-  const totalBase = expenses.reduce((s, e) => s + amountFor(e), 0);
-  const categoryStats: Record<string, number> = {};
-  const memberPaid: Record<string, number> = {};
-  const memberOwed: Record<string, number> = {};
-
-  members.forEach(m => { memberPaid[m] = 0; memberOwed[m] = 0; });
-
-  // rawDebts[debtor][creditor] = amount debtor owes creditor
-  const rawDebts: Record<string, Record<string, number>> = {};
-  const initRaw = (a: string, b: string) => {
-    if (!rawDebts[a]) rawDebts[a] = {};
-    if (!rawDebts[a][b]) rawDebts[a][b] = 0;
-  };
-
-  // Helper: resolve UUID to display name (for UUID-based settlement)
-  const resolveName = (id: string): string => {
-    if (memberIdToName && memberIdToName[id]) return memberIdToName[id];
-    return id; // fallback to raw value
-  };
-
-  expenses.forEach(e => {
-    const cat = e.Main_Category || '其他';
-    categoryStats[cat] = (categoryStats[cat] || 0) + amountFor(e);
-
-    // Prefer UUID-based payer/splitters for accuracy (no name collision)
-    const payer = e.Payer_ID ? resolveName(e.Payer_ID) : e.Payer;
-    const amt = amountFor(e);
-    if (payer) memberPaid[payer] = (memberPaid[payer] || 0) + amt;
-
-    let splitterList: string[];
-    if (e.Splitter_IDs && e.Splitter_IDs.length > 0) {
-      splitterList = e.Splitter_IDs.map(id => resolveName(id));
-    } else if (e.Splitters) {
-      splitterList = e.Splitters.split(',').map(s => s.trim()).filter(Boolean);
-    } else {
-      splitterList = members;
-    }
-    const share = splitterList.length > 0 ? amt / splitterList.length : 0;
-    splitterList.forEach(m => {
-      memberOwed[m] = (memberOwed[m] || 0) + share;
-      // Raw debt: each splitter (except payer) owes the payer their share
-      if (payer && m !== payer) {
-        initRaw(m, payer);
-        rawDebts[m][payer] += share;
-      }
-    });
-  });
-
-  const memberBalances: Record<string, number> = {};
-  const allMembers = new Set([...Object.keys(memberPaid), ...Object.keys(memberOwed)]);
-  allMembers.forEach(m => {
-    memberBalances[m] = (memberPaid[m] || 0) - (memberOwed[m] || 0);
-  });
-
-  // Matrix settlement algorithm (who owes whom)
-  const settlements: Array<{ from: string; to: string; amount: number }> = [];
-  const bal = { ...memberBalances };
-  const debtors = Object.entries(bal).filter(([, v]) => v < -0.01).sort((a, b) => a[1] - b[1]);
-  const creditors = Object.entries(bal).filter(([, v]) => v > 0.01).sort((a, b) => b[1] - a[1]);
-
-  let di = 0, ci = 0;
-  while (di < debtors.length && ci < creditors.length) {
-    const [debtor, dAmt] = debtors[di];
-    const [creditor, cAmt] = creditors[ci];
-    const transfer = Math.min(-dAmt, cAmt);
-    if (transfer > 0.01) {
-      settlements.push({ from: debtor, to: creditor, amount: Math.round(transfer * 100) / 100 });
-    }
-    debtors[di][1] += transfer;
-    creditors[ci][1] -= transfer;
-    if (Math.abs(debtors[di][1]) < 0.01) di++;
-    if (Math.abs(creditors[ci][1]) < 0.01) ci++;
-  }
-
-  return { displayCurrency, missingRateExpenses, totalBase, categoryStats, memberBalances, memberPaid, memberOwed, settlements, rawDebts };
-}
-
-// ── Exchange Rate ──────────────────────────────────────────
-const historicalRateCache = new Map<string, number | null>();
-
-async function fetchHistoricalExchangeRate(from: string, to: string, date: string, externalSignal?: AbortSignal): Promise<number | null> {
-  if (from === to) return 1;
-  const safeDate = String(date || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(safeDate)) return null;
-  const key = `${from.toUpperCase()}-${to.toUpperCase()}-${safeDate}`;
-  if (historicalRateCache.has(key)) return historicalRateCache.get(key) ?? null;
-  const controller = new AbortController();
-  const abortFromCaller = () => controller.abort();
-  if (externalSignal?.aborted) return null;
-  externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
-  const timeout = setTimeout(() => controller.abort(), 6500);
-  try {
-    const response = await fetch(`https://api.frankfurter.app/${safeDate}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { signal: controller.signal });
-    if (!response.ok) {
-      historicalRateCache.set(key, null);
-      return null;
-    }
-    const data = await response.json();
-    const rate = Number(data?.rates?.[to.toUpperCase()]);
-    const safeRate = Number.isFinite(rate) && rate > 0 ? rate : null;
-    historicalRateCache.set(key, safeRate);
-    return safeRate;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-    externalSignal?.removeEventListener('abort', abortFromCaller);
-  }
-}
-
-async function fetchLiveExchangeRate(from: string, to: string, externalSignal?: AbortSignal): Promise<number | null> {
-  if (from === to) return 1;
-  const controller = new AbortController();
-  const abortFromCaller = () => controller.abort();
-  if (externalSignal?.aborted) return null;
-  externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
-  const timeout = setTimeout(() => controller.abort(), 4500);
-  try {
-    const res = await fetch(`https://api.exchangerate-api.com/v4/latest/${from}`, { signal: controller.signal });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const rate = Number(data.rates?.[to]);
-    return Number.isFinite(rate) && rate > 0 ? rate : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-    externalSignal?.removeEventListener('abort', abortFromCaller);
-  }
-}
-
-async function fetchExchangeRate(from: string, to: string, signal?: AbortSignal): Promise<number> {
-  return (await fetchLiveExchangeRate(from, to, signal)) ?? 1;
 }
 
 // ── API ────────────────────────────────────────────────────
@@ -1767,8 +1380,8 @@ export const api = {
       // Call Supabase Edge Function as secure proxy
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData?.session?.access_token || '';
-      const supabaseUrl = 'https://skrdhktjyiiipxcuxknk.supabase.co';
-      const anonKey = 'sb_publishable_cf_O443CtcqqwgGGarU7wQ_CSdXr4MF';
+      const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined) || 'https://skrdhktjyiiipxcuxknk.supabase.co';
+      const anonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || '';
       const res = await fetch(`${supabaseUrl}/functions/v1/ai-advice`, {
         method: 'POST',
         headers: {
@@ -1882,6 +1495,84 @@ export const api = {
     const rate = await fetchHistoricalExchangeRate(from, to, date, signal);
     if (rate === null) return err(`${date || '該日'} 暫時無法取得 ${from} → ${to} 匯率`);
     return ok({ rate, from, to, date: String(date || '').slice(0, 10) });
+  },
+
+  // ── Packing List (Cloud Sync with graceful fallback) ─────
+  getPackingItems: async (tripId: string) => {
+    const { data, error } = await supabase
+      .from('packing_items')
+      .select('id, name, category, checked')
+      .eq('trip_id', tripId)
+      .order('created_at', { ascending: true });
+    if (error) return err(error.message);
+    return ok((data || []).map(row => ({
+      id: String(row.id),
+      name: String(row.name || ''),
+      category: String(row.category || '其他'),
+      checked: Boolean(row.checked),
+    })) as PackingItem[]);
+  },
+
+  createPackingItem: async (tripId: string, item: Omit<PackingItem, 'id'>) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const { data, error } = await supabase
+      .from('packing_items')
+      .insert({
+        trip_id: tripId,
+        name: item.name,
+        category: item.category,
+        checked: item.checked,
+        created_by: user?.id || null,
+      })
+      .select('id, name, category, checked')
+      .single();
+    if (error || !data) return err(error?.message || '新增打包項目失敗');
+    return ok({
+      id: String(data.id),
+      name: String(data.name),
+      category: String(data.category),
+      checked: Boolean(data.checked),
+    } as PackingItem);
+  },
+
+  bulkCreatePackingItems: async (tripId: string, items: Array<Omit<PackingItem, 'id'>>) => {
+    if (items.length === 0) return ok([] as PackingItem[]);
+    const { data: { user } } = await supabase.auth.getUser();
+    const { data, error } = await supabase
+      .from('packing_items')
+      .insert(items.map(item => ({
+        trip_id: tripId,
+        name: item.name,
+        category: item.category,
+        checked: item.checked,
+        created_by: user?.id || null,
+      })))
+      .select('id, name, category, checked');
+    if (error) return err(error.message);
+    return ok((data || []).map(row => ({
+      id: String(row.id),
+      name: String(row.name),
+      category: String(row.category),
+      checked: Boolean(row.checked),
+    })) as PackingItem[]);
+  },
+
+  updatePackingItem: async (id: string, updates: Partial<Pick<PackingItem, 'name' | 'category' | 'checked'>>) => {
+    const { error } = await supabase
+      .from('packing_items')
+      .update({ ...updates, updated_at: new Date().toISOString() })
+      .eq('id', id);
+    if (error) return err(error.message);
+    return ok(null);
+  },
+
+  deletePackingItem: async (id: string) => {
+    const { error } = await supabase
+      .from('packing_items')
+      .delete()
+      .eq('id', id);
+    if (error) return err(error.message);
+    return ok(null);
   },
 };
 
