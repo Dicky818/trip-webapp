@@ -10,9 +10,9 @@
 ## 核心功能
 
 - **01 概覽與預訂**：旅程健康卡 (`TripHealthCard`)、出發前包離線就緒清單 (`DeparturePackageCard`)、航班與住宿彙整、旅伴管理。
-- **02 今日路線 / 03 規劃路線**：每日行程、拖曳排序、備案清單、行程可行性鏡頭 (`DayLens`)、行事曆時間軸 (`TimetableTab`)、Google Maps 地圖與 Routes 交通估時 (`MapTab` / `TransportCard`)、Open-Meteo 天氣預報。
+- **02 今日路線 / 03 規劃路線**：每日行程、拖曳排序、備案清單、行程可行性鏡頭 (`DayLens`)、行事曆時間軸 (`TimetableTab`)、Leaflet / OpenStreetMap 地圖與 Nominatim 地點搜尋 (`MapTab` / `ItineraryTab`)、Routes 交通估時 (`TransportCard`)、Open-Meteo 天氣預報。
 - **04 記錄支出**：AI 收據掃描 (`receipt-analysis`)、多幣別與歷史匯率換算、依日期區間分攤分析 (`ExpenseBreakdownTab`)、成員結算與原始欠款矩陣 (`SettlementTab`)、CSV 匯出與離線寫入佇列。
-- **05 打包清單**：分類打包清單與預設範本。
+- **05 打包清單**：分類打包清單與預設範本（支援雲端同步與離線保存）。
 - **06 旅程助手**：依行程資料透過 Supabase Edge Function (`ai-advice`) 呼叫 Gemini 生成旅遊提醒。
 - **07 出發前包 & PDF 小冊子**：IndexedDB 離線摘要快照與內嵌繁中字體 (`NotoSansTC-subset.ttf`) 的 PDF 旅行小冊子匯出。
 
@@ -20,9 +20,9 @@
 
 ## 技術棧
 
-- **前端**：React 19、TypeScript、Vite 8、Tailwind CSS v4、React Router v7 (`HashRouter`)、vite-plugin-pwa
+- **前端**：React 19、TypeScript、Vite 8、Tailwind CSS v4、React Router v7 (`HashRouter`)、Leaflet、vite-plugin-pwa
 - **後端與資料庫**：Supabase（Auth、PostgreSQL `trip_planner` schema + RLS、Deno Edge Functions）
-- **外部服務**：Google Maps JavaScript API / Places / Routes API、ExchangeRate-API、Frankfurter API、Open-Meteo API
+- **外部服務**：OpenStreetMap / Nominatim、Google Routes API、ExchangeRate-API、Frankfurter API、Open-Meteo API
 - **測試與品質**：Vitest、Testing Library、ESLint
 
 ---

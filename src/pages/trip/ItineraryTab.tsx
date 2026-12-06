@@ -17,7 +17,7 @@ import { useApp } from '../../context/AppContext';
 import MapTab from './MapTab';
 import TimetableTab from './TimetableTab';
 import TransportCard from './TransportCard';
-import { loadGoogleMaps } from '../../lib/googleMaps';
+import { NominatimPlace, searchPlacesWithNominatim } from '../../lib/nominatim';
 import { deriveDayFeasibility } from '../../lib/dayFeasibility';
 import { getDayColor } from '../../lib/dayColors';
 import { formatTimeHHMM as formatTimeDisplay, parseLocalDate } from '../../lib/date';
@@ -183,13 +183,12 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
   const [deletingItem, setDeletingItem] = useState(false);
   const [latLngError, setLatLngError] = useState('');
   const [locationQuery, setLocationQuery] = useState('');
-  const [locationSuggestions, setLocationSuggestions] = useState<{ place_id: string; description: string }[]>([]);
+  const [locationSuggestions, setLocationSuggestions] = useState<NominatimPlace[]>([]);
   const [locationSearching, setLocationSearching] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const locationInputRef = useRef<HTMLInputElement>(null);
-  const autocompleteService = useRef<any>(null);
-  const placesService = useRef<any>(null);
-  const placesDiv = useRef<HTMLDivElement | null>(null);
+  const locationDebounceRef = useRef<number | null>(null);
+  const locationAbortRef = useRef<AbortController | null>(null);
 
   // Alternative itinerary modal
   const [showAltModal, setShowAltModal] = useState(false);
@@ -197,10 +196,12 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
   const [editAlt, setEditAlt] = useState<ItineraryAlternative | null>(null);
   const [altForm, setAltForm] = useState({ Time: '', Activity_Name: '', Activity: '', Note: '', Lat: '', Lng: '' });
   const [altLocationQuery, setAltLocationQuery] = useState('');
-  const [altLocationSuggestions, setAltLocationSuggestions] = useState<{ place_id: string; description: string }[]>([]);
+  const [altLocationSuggestions, setAltLocationSuggestions] = useState<NominatimPlace[]>([]);
   const [altLocationSearching, setAltLocationSearching] = useState(false);
   const [altShowSuggestions, setAltShowSuggestions] = useState(false);
   const altLocationInputRef = useRef<HTMLInputElement>(null);
+  const altDebounceRef = useRef<number | null>(null);
+  const altAbortRef = useRef<AbortController | null>(null);
   const [savingAlt, setSavingAlt] = useState(false);
   const [deleteAlt, setDeleteAlt] = useState<ItineraryAlternative | null>(null);
   const [deletingAlt, setDeletingAlt] = useState(false);
@@ -336,56 +337,42 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
     }
   };
 
-  // Initialize Google Places services
-  const initPlacesServices = useCallback(() => {
-    if (!(window as any).google?.maps?.places) return;
-    if (!autocompleteService.current) {
-      autocompleteService.current = new (window as any).google.maps.places.AutocompleteService();
-    }
-    if (!placesService.current) {
-      if (!placesDiv.current) placesDiv.current = document.createElement('div');
-      placesService.current = new (window as any).google.maps.places.PlacesService(placesDiv.current);
-    }
+  // Cleanup pending Nominatim searches on unmount
+  useEffect(() => () => {
+    if (locationDebounceRef.current) window.clearTimeout(locationDebounceRef.current);
+    if (altDebounceRef.current) window.clearTimeout(altDebounceRef.current);
+    locationAbortRef.current?.abort();
+    altAbortRef.current?.abort();
   }, []);
-
-  useEffect(() => { loadGoogleMaps(() => initPlacesServices()); }, [initPlacesServices]);
 
   const searchLocation = useCallback((query: string) => {
     setLocationQuery(query);
-    if (!query.trim() || query.length < 2) { setLocationSuggestions([]); setShowSuggestions(false); return; }
-    if (!autocompleteService.current) { loadGoogleMaps(() => { initPlacesServices(); }); return; }
+    if (locationDebounceRef.current) window.clearTimeout(locationDebounceRef.current);
+    locationAbortRef.current?.abort();
+    if (!query.trim() || query.trim().length < 2) {
+      setLocationSearching(false);
+      setLocationSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
     setLocationSearching(true);
-    autocompleteService.current.getPlacePredictions(
-      { input: query, language: 'zh-TW' },
-      (predictions: any, status: any) => {
-        setLocationSearching(false);
-        if (status === (window as any).google.maps.places.PlacesServiceStatus.OK && predictions) {
-          setLocationSuggestions(predictions.map((p: any) => ({ place_id: p.place_id, description: p.description })));
-          setShowSuggestions(true);
-        } else {
-          setLocationSuggestions([]);
-          setShowSuggestions(false);
-        }
-      }
-    );
-  }, [initPlacesServices]);
+    locationDebounceRef.current = window.setTimeout(async () => {
+      const controller = new AbortController();
+      locationAbortRef.current = controller;
+      const results = await searchPlacesWithNominatim(query, controller.signal);
+      if (controller.signal.aborted) return;
+      setLocationSearching(false);
+      setLocationSuggestions(results);
+      setShowSuggestions(results.length > 0);
+    }, 350);
+  }, []);
 
-  const selectPlace = useCallback((placeId: string, description: string) => {
-    setLocationQuery(description);
+  const selectPlace = useCallback((place: NominatimPlace) => {
+    setLocationQuery(place.description);
     setShowSuggestions(false);
     setLocationSuggestions([]);
-    if (!placesService.current) return;
-    placesService.current.getDetails(
-      { placeId, fields: ['geometry', 'name', 'formatted_address'] },
-      (place: any, status: any) => {
-        if (status === (window as any).google.maps.places.PlacesServiceStatus.OK && place?.geometry?.location) {
-          const lat = place.geometry.location.lat();
-          const lng = place.geometry.location.lng();
-          setItemForm(f => ({ ...f, Lat: lat.toFixed(6), Lng: lng.toFixed(6) }));
-          setLatLngError('');
-        }
-      }
-    );
+    setItemForm(f => ({ ...f, Lat: place.lat.toFixed(6), Lng: place.lng.toFixed(6) }));
+    setLatLngError('');
   }, []);
 
   const openItemModal = (day: number, item?: ItineraryItem) => {
@@ -507,39 +494,31 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
 
   const searchAltLocation = useCallback((query: string) => {
     setAltLocationQuery(query);
-    if (!query.trim() || query.length < 2) { setAltLocationSuggestions([]); setAltShowSuggestions(false); return; }
-    if (!autocompleteService.current) { loadGoogleMaps(() => { initPlacesServices(); }); return; }
+    if (altDebounceRef.current) window.clearTimeout(altDebounceRef.current);
+    altAbortRef.current?.abort();
+    if (!query.trim() || query.trim().length < 2) {
+      setAltLocationSearching(false);
+      setAltLocationSuggestions([]);
+      setAltShowSuggestions(false);
+      return;
+    }
     setAltLocationSearching(true);
-    autocompleteService.current.getPlacePredictions(
-      { input: query, language: 'zh-TW' },
-      (predictions: any, status: any) => {
-        setAltLocationSearching(false);
-        if (status === (window as any).google.maps.places.PlacesServiceStatus.OK && predictions) {
-          setAltLocationSuggestions(predictions.map((p: any) => ({ place_id: p.place_id, description: p.description })));
-          setAltShowSuggestions(true);
-        } else {
-          setAltLocationSuggestions([]);
-          setAltShowSuggestions(false);
-        }
-      }
-    );
-  }, [initPlacesServices]);
+    altDebounceRef.current = window.setTimeout(async () => {
+      const controller = new AbortController();
+      altAbortRef.current = controller;
+      const results = await searchPlacesWithNominatim(query, controller.signal);
+      if (controller.signal.aborted) return;
+      setAltLocationSearching(false);
+      setAltLocationSuggestions(results);
+      setAltShowSuggestions(results.length > 0);
+    }, 350);
+  }, []);
 
-  const selectAltPlace = useCallback((placeId: string, description: string) => {
-    setAltLocationQuery(description);
+  const selectAltPlace = useCallback((place: NominatimPlace) => {
+    setAltLocationQuery(place.description);
     setAltShowSuggestions(false);
     setAltLocationSuggestions([]);
-    if (!placesService.current) return;
-    placesService.current.getDetails(
-      { placeId, fields: ['geometry', 'name', 'formatted_address'] },
-      (place: any, status: any) => {
-        if (status === (window as any).google.maps.places.PlacesServiceStatus.OK && place?.geometry?.location) {
-          const lat = place.geometry.location.lat();
-          const lng = place.geometry.location.lng();
-          setAltForm(f => ({ ...f, Lat: lat.toFixed(6), Lng: lng.toFixed(6) }));
-        }
-      }
-    );
+    setAltForm(f => ({ ...f, Lat: place.lat.toFixed(6), Lng: place.lng.toFixed(6) }));
   }, []);
 
   const handleSaveAlt = async () => {
@@ -1052,7 +1031,7 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
                 {showSuggestions && locationSuggestions.length > 0 && (
                   <div className="absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
                     {locationSuggestions.map(s => (
-                      <button key={s.place_id} type="button" onMouseDown={() => selectPlace(s.place_id, s.description)}
+                      <button key={s.place_id} type="button" onMouseDown={() => selectPlace(s)}
                         className="w-full text-left px-3 py-2.5 text-sm text-slate-700 hover:bg-blue-50 hover:text-blue-700 border-b border-slate-100 last:border-0 flex items-start gap-2">
                         <MapPin size={14} className="text-slate-400 mt-0.5 flex-shrink-0" />
                         <span>{s.description}</span>
@@ -1133,7 +1112,7 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
                 {altShowSuggestions && altLocationSuggestions.length > 0 && (
                   <div className="absolute z-50 w-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
                     {altLocationSuggestions.map(s => (
-                      <button key={s.place_id} type="button" onMouseDown={() => selectAltPlace(s.place_id, s.description)}
+                      <button key={s.place_id} type="button" onMouseDown={() => selectAltPlace(s)}
                         className="w-full text-left px-3 py-2.5 text-sm text-slate-700 hover:bg-blue-50 hover:text-blue-700 border-b border-slate-100 last:border-0 flex items-start gap-2">
                         <MapPin size={14} className="text-slate-400 mt-0.5 flex-shrink-0" />
                         <span>{s.description}</span>

@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { MapPin, AlertTriangle, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { ItineraryItem, Trip } from '../../api/supabaseApi';
 import { supabase } from '../../lib/supabase';
-import { loadGoogleMaps } from '../../lib/googleMaps';
 import { getDayColor } from '../../lib/dayColors';
+import { geocodeWithNominatim, hasCachedNominatimQuery } from '../../lib/nominatim';
 
-// Decode Google encoded polyline to lat/lng array
-function decodePolyline(encoded: string): Array<{ lat: number; lng: number }> {
-  const points: Array<{ lat: number; lng: number }> = [];
+// Decode Google encoded polyline to [lat, lng] tuples for Leaflet
+function decodePolyline(encoded: string): Array<[number, number]> {
+  const points: Array<[number, number]> = [];
   let idx = 0;
   let lat = 0;
   let lng = 0;
@@ -31,20 +33,29 @@ function decodePolyline(encoded: string): Array<{ lat: number; lng: number }> {
     } while (b >= 0x20);
     const dlng = (result & 1) ? ~(result >> 1) : (result >> 1);
     lng += dlng;
-    points.push({ lat: lat / 1e5, lng: lng / 1e5 });
+    points.push([lat / 1e5, lng / 1e5]);
   }
   return points;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 // Fetch cached polylines for a set of coordinate pairs
 async function fetchCachedPolylines(
-  pairs: Array<{ originCoords: string; destCoords: string }>
+  pairs: Array<{ originCoords: string; destCoords: string }>,
 ): Promise<Record<string, string>> {
   if (pairs.length === 0) return {};
   const result: Record<string, string> = {};
   try {
     const orFilters = pairs.map(p =>
-      `and(origin_coords.eq.${p.originCoords},dest_coords.eq.${p.destCoords},travel_mode.eq.TRANSIT)`
+      `and(origin_coords.eq.${p.originCoords},dest_coords.eq.${p.destCoords},travel_mode.eq.TRANSIT)`,
     );
     const { data } = await supabase
       .from('route_cache')
@@ -63,8 +74,6 @@ async function fetchCachedPolylines(
   return result;
 }
 
-declare global { interface Window { google: any; } }
-
 interface Props {
   trip: Trip;
   items: ItineraryItem[];
@@ -82,21 +91,6 @@ interface GeoResult {
   source?: 'manual' | 'geocode';
 }
 
-async function geocodeWithGoogle(query: string): Promise<{ lat: number; lng: number } | null> {
-  return new Promise(resolve => {
-    if (!window.google?.maps?.Geocoder) { resolve(null); return; }
-    const geocoder = new window.google.maps.Geocoder();
-    geocoder.geocode({ address: query }, (results: any, status: any) => {
-      if (status === 'OK' && results?.[0]) {
-        const loc = results[0].geometry.location;
-        resolve({ lat: loc.lat(), lng: loc.lng() });
-      } else {
-        resolve(null);
-      }
-    });
-  });
-}
-
 function isTooFar(lat1: number, lng1: number, lat2: number, lng2: number): boolean {
   const R = 6371;
   const dLat = (lat2 - lat1) * Math.PI / 180;
@@ -105,18 +99,44 @@ function isTooFar(lat1: number, lng1: number, lat2: number, lng2: number): boole
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) > 800;
 }
 
+function createNumberedMarkerIcon(label: string, color: string, isActive: boolean): L.DivIcon {
+  const size = isActive ? 34 : 26;
+  const fontSize = isActive ? 13 : 11;
+  const shadow = isActive ? '0 4px 12px rgba(17,17,17,0.32)' : '0 2px 6px rgba(17,17,17,0.22)';
+  return L.divIcon({
+    className: '',
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    popupAnchor: [0, -size / 2 - 4],
+    html: `<div style="
+      width:${size}px;
+      height:${size}px;
+      border-radius:9999px;
+      background:${color};
+      color:#ffffff;
+      border:2.5px solid #ffffff;
+      box-shadow:${shadow};
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      font-weight:700;
+      font-size:${fontSize}px;
+      font-family:system-ui,-apple-system,sans-serif;
+      line-height:1;
+    ">${escapeHtml(label)}</div>`,
+  });
+}
+
 // ALL_DAYS sentinel value
 const ALL_DAYS = 0;
 
 export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Props) {
-  const mapRef = useRef<any>(null);
+  const mapRef = useRef<L.Map | null>(null);
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const markersRef = useRef<any[]>([]);
-  const polylinesRef = useRef<any[]>([]);
+  const markersRef = useRef<L.Marker[]>([]);
+  const polylinesRef = useRef<L.Polyline[]>([]);
   const carouselRef = useRef<HTMLDivElement>(null);
-  const activeInfoWindowRef = useRef<any>(null);
 
-  const [mapsReady, setMapsReady] = useState(false);
   const [geoResults, setGeoResults] = useState<Record<string, GeoResult>>({});
   const [activeIndex, setActiveIndex] = useState(0);
   const [geocoding, setGeocoding] = useState(false);
@@ -143,42 +163,53 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
     if (viewDay !== ALL_DAYS) setViewDay(selectedDay);
   }, [selectedDay]);
 
+  // Initialize Leaflet map
   useEffect(() => {
-    loadGoogleMaps(() => setMapsReady(true));
-  }, []);
+    if (!mapContainerRef.current || mapRef.current) return;
 
-  // Initialize map
-  useEffect(() => {
-    if (!mapsReady || !mapContainerRef.current || mapRef.current) return;
-    const map = new (window.google.maps.Map as any)(mapContainerRef.current, {
-      center: { lat: 35.0116, lng: 135.7681 },
+    const map = L.map(mapContainerRef.current, {
+      center: [35.0116, 135.7681],
       zoom: 13,
-      mapTypeControl: false,
-      streetViewControl: false,
-      fullscreenControl: false,
       zoomControl: true,
-      gestureHandling: 'greedy',
     });
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      maxZoom: 19,
+    }).addTo(map);
+
     mapRef.current = map;
+
+    // Ensure tiles size correctly after tab transitions
+    const resizeTimer = window.setTimeout(() => map.invalidateSize(), 120);
+
     return () => {
-      markersRef.current.forEach(m => m.setMap(null));
-      polylinesRef.current.forEach(p => p.setMap(null));
+      window.clearTimeout(resizeTimer);
+      markersRef.current.forEach(m => m.remove());
+      polylinesRef.current.forEach(p => p.remove());
+      markersRef.current = [];
+      polylinesRef.current = [];
+      map.remove();
       mapRef.current = null;
     };
-  }, [mapsReady]);
+  }, []);
 
-  // Geocode items for current view
+  // Geocode items for current view (manual coords first, then OpenStreetMap Nominatim)
   useEffect(() => {
-    if (!mapsReady) return;
-    if (viewItems.length === 0) { setGeoResults({}); return; }
+    let cancelled = false;
+    if (viewItems.length === 0) {
+      setGeoResults({});
+      setGeocoding(false);
+      return;
+    }
     setGeocoding(true);
     setActiveIndex(0);
 
     const fetchAll = async () => {
       const results: Record<string, GeoResult> = {};
       for (const item of viewItems) {
+        if (cancelled) return;
         const key = item.Itinerary_ID;
-        // Skip if already geocoded
         if (geoResults[key]?.status === 'found' || geoResults[key]?.status === 'not_found') {
           results[key] = geoResults[key];
           continue;
@@ -198,8 +229,13 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
           setGeoResults(prev => ({ ...prev, [key]: { status: 'not_found' } }));
           continue;
         }
-        await new Promise(r => setTimeout(r, 200));
-        const geo = await geocodeWithGoogle(activity);
+        // Respect Nominatim rate limit when uncached
+        if (!hasCachedNominatimQuery(activity)) {
+          await new Promise(r => setTimeout(r, 350));
+          if (cancelled) return;
+        }
+        const geo = await geocodeWithNominatim(activity);
+        if (cancelled) return;
         if (geo) {
           results[key] = { status: 'found', lat: geo.lat, lng: geo.lng, source: 'geocode' };
         } else {
@@ -207,10 +243,12 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
         }
         setGeoResults(prev => ({ ...prev, [key]: results[key] }));
       }
-      setGeocoding(false);
+      if (!cancelled) setGeocoding(false);
     };
-    fetchAll();
-  }, [viewDay, items, mapsReady]);
+
+    void fetchAll();
+    return () => { cancelled = true; };
+  }, [viewDay, items]);
 
   // Fetch cached polylines when geoResults change
   useEffect(() => {
@@ -238,34 +276,34 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
     }
   }, [geoResults, viewDay]);
 
+  const scrollCarouselTo = useCallback((idx: number) => {
+    if (!carouselRef.current) return;
+    const container = carouselRef.current;
+    const cardWidth = container.offsetWidth * 0.85 + 12;
+    container.scrollTo({ left: idx * cardWidth, behavior: 'smooth' });
+  }, []);
+
   // Track if activeIndex change was user-triggered (card click) vs day-change reset
   const userClickedCardRef = useRef(false);
-  // Track previous viewDay + geoResults key to know when to fitBounds vs just pan
   const prevFitKeyRef = useRef('');
 
-  // Update map markers and polylines
+  // Update Leaflet markers and polylines
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapsReady) return;
+    if (!map) return;
 
-    markersRef.current.forEach(m => m.setMap(null));
-    polylinesRef.current.forEach(p => p.setMap(null));
+    markersRef.current.forEach(m => m.remove());
+    polylinesRef.current.forEach(p => p.remove());
     markersRef.current = [];
     polylinesRef.current = [];
-    if (activeInfoWindowRef.current) {
-      activeInfoWindowRef.current.close();
-      activeInfoWindowRef.current = null;
-    }
 
     const foundItems = viewItems
       .map((item, idx) => ({ item, idx, geo: geoResults[item.Itinerary_ID] }))
-      .filter(({ geo }) => geo?.status === 'found' && geo.lat !== undefined);
+      .filter(({ geo }) => geo?.status === 'found' && geo.lat !== undefined && geo.lng !== undefined);
 
     if (foundItems.length === 0) return;
 
-    const bounds = new (window.google.maps as any).LatLngBounds();
-
-    // Build per-day index counters for All view labels
+    const bounds = L.latLngBounds([]);
     const dayIndexCounters: Record<number, number> = {};
 
     foundItems.forEach(({ item, idx, geo }) => {
@@ -273,9 +311,8 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
       const dayNum = Number(item.Day_Number);
       const dayColor2 = getDayColor(dayNum);
       const color = viewDay === ALL_DAYS ? dayColor2 : (isActive ? dayColor2 : '#94a3b8');
-      const position = { lat: geo!.lat!, lng: geo!.lng! };
+      const latLng: [number, number] = [geo!.lat!, geo!.lng!];
 
-      // In All mode, label shows per-day sequential index; in single day mode, shows overall index
       let labelText: string;
       if (viewDay === ALL_DAYS) {
         dayIndexCounters[dayNum] = (dayIndexCounters[dayNum] || 0) + 1;
@@ -284,58 +321,42 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
         labelText = String(idx + 1);
       }
 
-      const marker = new (window.google.maps as any).Marker({
-        position,
-        map,
-        label: {
-          text: labelText,
-          color: 'white',
-          fontWeight: 'bold',
-          fontSize: isActive ? '13px' : '11px',
-        },
-        draggable: false,
-        icon: {
-          path: (window.google.maps as any).SymbolPath.CIRCLE,
-          scale: isActive ? 18 : 14,
-          fillColor: color,
-          fillOpacity: 1,
-          strokeColor: 'white',
-          strokeWeight: 2.5,
-        },
-        zIndex: isActive ? 100 : idx,
+      const marker = L.marker(latLng, {
+        icon: createNumberedMarkerIcon(labelText, color, isActive),
+        zIndexOffset: isActive ? 1000 : idx,
       });
 
       const dayLabel = viewDay === ALL_DAYS ? `第 ${dayNum} 天 · ` : '';
-      const infoWindow = new (window.google.maps as any).InfoWindow({
-        content: `<div style="font-family:system-ui,sans-serif;max-width:220px">
+      const titleText = escapeHtml(item.Activity_Name || item.Activity || '');
+      const subText = item.Activity_Name && item.Activity ? escapeHtml(item.Activity) : '';
+      const timeText = item.Time ? escapeHtml(item.Time) : '';
+
+      marker.bindPopup(
+        `<div style="font-family:system-ui,sans-serif;max-width:220px">
           <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
             <span style="background:${color};color:white;border-radius:50%;width:20px;height:20px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:bold;flex-shrink:0">${dayNum}</span>
-            <b style="font-size:13px">${item.Activity_Name || item.Activity}</b>
+            <b style="font-size:13px">${titleText}</b>
           </div>
           ${dayLabel ? `<div style="color:#64748b;font-size:11px;margin-bottom:2px">${dayLabel}</div>` : ''}
-          ${item.Activity_Name && item.Activity ? `<div style="color:#64748b;font-size:11px;margin-bottom:2px">${item.Activity}</div>` : ''}
-          ${item.Time ? `<div style="color:#64748b;font-size:12px">🕐 ${item.Time}</div>` : ''}
-          <div style="color:${geo!.source === 'manual' ? '#10b981' : '#94a3b8'};font-size:11px;margin-top:4px">${geo!.source === 'manual' ? '📍 手動座標' : '🔍 自動定位'}</div>
+          ${subText ? `<div style="color:#64748b;font-size:11px;margin-bottom:2px">${subText}</div>` : ''}
+          ${timeText ? `<div style="color:#64748b;font-size:12px">🕐 ${timeText}</div>` : ''}
+          <div style="color:${geo!.source === 'manual' ? '#10b981' : '#94a3b8'};font-size:11px;margin-top:4px">${geo!.source === 'manual' ? '📍 手動座標' : '🔍 OSM 自動定位'}</div>
         </div>`,
-      });
+      );
 
-      // Find the correct viewItems index (foundItems only contains geocoded items, so idx != viewItems idx)
       const viewIdx = viewItems.findIndex(vi => vi.Itinerary_ID === item.Itinerary_ID);
-      marker.addListener('click', () => {
-        if (activeInfoWindowRef.current) activeInfoWindowRef.current.close();
-        infoWindow.open(map, marker);
-        activeInfoWindowRef.current = infoWindow;
+      marker.on('click', () => {
         const targetIdx = viewIdx >= 0 ? viewIdx : idx;
         setActiveIndex(targetIdx);
         scrollCarouselTo(targetIdx);
       });
 
-      marker.setMap(map);
+      marker.addTo(map);
       markersRef.current.push(marker);
-      bounds.extend(position);
+      bounds.extend(latLng);
     });
 
-    // Helper to draw a segment (with cached polyline if available, else straight line)
+    // Helper to draw a segment (with cached polyline if available, else straight/dashed line)
     const drawSegment = (a: GeoResult, b: GeoResult, color: string, weight: number, opacity: number) => {
       const originCoords = `${a.lat!.toFixed(4)},${a.lng!.toFixed(4)}`;
       const destCoords = `${b.lat!.toFixed(4)},${b.lng!.toFixed(4)}`;
@@ -343,7 +364,7 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
       const encoded = cachedPolylines[cacheKey];
       const farApart = isTooFar(a.lat!, a.lng!, b.lat!, b.lng!);
 
-      let path: Array<{ lat: number; lng: number }> = [{ lat: a.lat!, lng: a.lng! }, { lat: b.lat!, lng: b.lng! }];
+      let path: Array<[number, number]> = [[a.lat!, a.lng!], [b.lat!, b.lng!]];
       let usedCached = false;
       if (encoded) {
         const decoded = decodePolyline(encoded);
@@ -353,20 +374,17 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
         }
       }
 
-      const polyline = new (window.google.maps as any).Polyline({
-        path,
-        strokeColor: usedCached ? color : (farApart ? '#f59e0b' : color),
-        strokeOpacity: usedCached ? opacity : (farApart ? 0 : opacity),
-        strokeWeight: usedCached ? weight + 0.5 : weight,
-        icons: (!usedCached && farApart) ? [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, scale: 3 }, offset: '0', repeat: '15px' }] : [],
-        map,
-      });
+      const polyline = L.polyline(path, {
+        color: usedCached ? color : (farApart ? '#f59e0b' : color),
+        opacity: usedCached ? opacity : (farApart ? 0.85 : opacity),
+        weight: usedCached ? weight + 0.5 : weight,
+        dashArray: (!usedCached && farApart) ? '6, 10' : undefined,
+      }).addTo(map);
+
       polylinesRef.current.push(polyline);
     };
 
-    // Draw polylines - in All mode, draw per day; in single day mode, draw all
     if (viewDay === ALL_DAYS) {
-      // Group by day and draw per-day polylines
       const dayGroups: Record<number, typeof foundItems> = {};
       foundItems.forEach(fi => {
         const d = Number(fi.item.Day_Number);
@@ -377,13 +395,13 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
         const dayNum = Number(dayStr);
         const color = getDayColor(dayNum);
         for (let i = 0; i < dayFoundItems.length - 1; i++) {
-          drawSegment(dayFoundItems[i].geo!, dayFoundItems[i + 1].geo!, color, 2, 0.6);
+          drawSegment(dayFoundItems[i].geo!, dayFoundItems[i + 1].geo!, color, 2.5, 0.7);
         }
       });
     } else {
       const singleDayColor = getDayColor(viewDay);
       for (let i = 0; i < foundItems.length - 1; i++) {
-        drawSegment(foundItems[i].geo!, foundItems[i + 1].geo!, singleDayColor, 2.5, 0.7);
+        drawSegment(foundItems[i].geo!, foundItems[i + 1].geo!, singleDayColor, 3, 0.75);
       }
     }
 
@@ -393,32 +411,22 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
     if (shouldFit) {
       prevFitKeyRef.current = fitKey;
       if (foundItems.length === 1) {
-        map.setCenter({ lat: foundItems[0].geo!.lat!, lng: foundItems[0].geo!.lng! });
-        map.setZoom(15);
-      } else {
-        map.fitBounds(bounds, 40);
+        map.setView([foundItems[0].geo!.lat!, foundItems[0].geo!.lng!], 15);
+      } else if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [36, 36] });
       }
     } else if (userClickedCardRef.current) {
-      // User clicked a card — pan to the active item
       userClickedCardRef.current = false;
       const activeItem = viewItems[activeIndex];
       if (activeItem) {
         const geo = geoResults[activeItem.Itinerary_ID];
         if (geo?.status === 'found' && geo.lat !== undefined && geo.lng !== undefined) {
-          map.panTo({ lat: geo.lat, lng: geo.lng });
-          const currentZoom = map.getZoom() || 13;
-          if (currentZoom < 15) map.setZoom(15);
+          const targetZoom = Math.max(map.getZoom(), 15);
+          map.setView([geo.lat, geo.lng], targetZoom, { animate: true });
         }
       }
     }
-  }, [geoResults, viewDay, activeIndex, mapsReady, cachedPolylines]);
-
-  const scrollCarouselTo = useCallback((idx: number) => {
-    if (!carouselRef.current) return;
-    const container = carouselRef.current;
-    const cardWidth = container.offsetWidth * 0.85 + 12;
-    container.scrollTo({ left: idx * cardWidth, behavior: 'smooth' });
-  }, []);
+  }, [geoResults, viewDay, activeIndex, cachedPolylines, scrollCarouselTo, viewItems]);
 
   const handleCarouselScroll = useCallback(() => {
     if (!carouselRef.current) return;
@@ -500,22 +508,17 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
         </div>
       )}
 
-      {/* Google Maps area */}
-      <div className="relative flex-shrink-0" style={{ height: '280px' }}>
-        <div ref={mapContainerRef} style={{ width: '100%', height: '280px' }} />
-        {!mapsReady && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#f5f2e8]">
-            <Loader2 size={24} className="animate-spin text-[#111111]" />
-          </div>
-        )}
+      {/* Leaflet / OpenStreetMap area */}
+      <div className="relative flex-shrink-0" style={{ height: '300px' }}>
+        <div ref={mapContainerRef} style={{ width: '100%', height: '300px', zIndex: 1 }} />
         {geocoding && (
-          <div className="absolute top-2 right-2 z-[100] bg-white rounded-lg shadow px-3 py-1.5 flex items-center gap-2 text-xs text-slate-600">
+          <div className="absolute top-2 right-2 z-[500] bg-white rounded-lg shadow px-3 py-1.5 flex items-center gap-2 text-xs text-slate-600">
             <Loader2 size={13} className="animate-spin text-[#111111]" />
             正在定位景點...
           </div>
         )}
-        {!geocoding && viewItems.length === 0 && mapsReady && (
-          <div className="absolute inset-0 flex items-center justify-center bg-slate-50/80 z-[100]">
+        {!geocoding && viewItems.length === 0 && (
+          <div className="absolute inset-0 flex items-center justify-center bg-slate-50/80 z-[500]">
             <div className="text-center text-slate-500">
               <MapPin size={28} className="mx-auto mb-2 opacity-40" />
               <p className="text-sm">{viewDay === ALL_DAYS ? '尚無任何行程' : `第 ${viewDay} 天尚無行程`}</p>
@@ -543,7 +546,6 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
               className="flex-1 overflow-x-auto flex gap-3 px-4 pb-4 pt-1 snap-x snap-mandatory scrollbar-hide"
               style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
               {(() => {
-                // Build per-day index map for All view
                 const dayCounters: Record<number, number> = {};
                 const perDayIndex = viewItems.map(item => {
                   const d = Number(item.Day_Number);
@@ -551,70 +553,70 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
                   return dayCounters[d];
                 });
                 return viewItems.map((item, idx) => {
-                const geo = geoResults[item.Itinerary_ID];
-                const isActive = idx === activeIndex;
-                const isPending = !geo || geo.status === 'pending';
-                const isFound = geo?.status === 'found';
-                const isNotFound = geo?.status === 'not_found';
-                const isManual = geo?.source === 'manual';
-                const dayNum = Number(item.Day_Number);
-                const dayColor = getDayColor(dayNum);
-                const cardLabel = viewDay === ALL_DAYS ? perDayIndex[idx] : idx + 1;
-                return (
-                  <div key={item.Itinerary_ID} onClick={() => { userClickedCardRef.current = true; setActiveIndex(idx); scrollCarouselTo(idx); }}
-                    className={`flex-shrink-0 snap-center rounded-2xl p-4 cursor-pointer transition-all duration-200 border
-                      ${isActive ? 'bg-white shadow-md' : 'bg-white border-slate-200 shadow-sm opacity-80'}`}
-                    style={{
-                      width: '85%',
-                      minWidth: '85%',
-                      ...(isActive ? { borderColor: dayColor, borderWidth: '2px' } : {})
-                    }}>
-                    <div className="flex items-start gap-3">
-                      <div className="flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold text-white"
-                        style={{ backgroundColor: isActive ? dayColor : '#94a3b8' }}>
-                        {cardLabel}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        {viewDay === ALL_DAYS && (
-                          <span className="text-xs font-medium px-1.5 py-0.5 rounded-full text-white mb-1 inline-block"
-                            style={{ backgroundColor: dayColor }}>
-                            第 {dayNum} 天
-                          </span>
-                        )}
-                        {item.Time && <span className="block text-xs text-slate-400 font-mono">{item.Time}</span>}
-                        <p className={`text-sm font-medium mt-0.5 leading-snug ${isActive ? 'text-slate-900' : 'text-slate-600'}`}>
-                          {item.Activity_Name || item.Activity}
-                        </p>
-                        {item.Activity_Name && item.Activity && (
-                          <p className="text-xs text-slate-400 leading-snug whitespace-pre-wrap break-words">{item.Activity}</p>
-                        )}
-                        {item.Note && (
-                          <div className="mt-0.5 space-y-0.5">
-                            {item.Note.split('\n').map((url, i) => {
-                              const trimmed = url.trim();
-                              if (!trimmed) return null;
-                              return /^https?:\/\//.test(trimmed) ? (
-                                <a key={i} href={trimmed} target="_blank" rel="noopener noreferrer"
-                                  className="block text-xs text-blue-500 underline break-all italic">
-                                  {trimmed}
-                                </a>
-                              ) : (
-                                <p key={i} className="text-xs text-slate-400 italic">{trimmed}</p>
-                              );
-                            })}
+                  const geo = geoResults[item.Itinerary_ID];
+                  const isActive = idx === activeIndex;
+                  const isPending = !geo || geo.status === 'pending';
+                  const isFound = geo?.status === 'found';
+                  const isNotFound = geo?.status === 'not_found';
+                  const isManual = geo?.source === 'manual';
+                  const dayNum = Number(item.Day_Number);
+                  const dayColor = getDayColor(dayNum);
+                  const cardLabel = viewDay === ALL_DAYS ? perDayIndex[idx] : idx + 1;
+                  return (
+                    <div key={item.Itinerary_ID} onClick={() => { userClickedCardRef.current = true; setActiveIndex(idx); scrollCarouselTo(idx); }}
+                      className={`flex-shrink-0 snap-center rounded-2xl p-4 cursor-pointer transition-all duration-200 border
+                        ${isActive ? 'bg-white shadow-md' : 'bg-white border-slate-200 shadow-sm opacity-80'}`}
+                      style={{
+                        width: '85%',
+                        minWidth: '85%',
+                        ...(isActive ? { borderColor: dayColor, borderWidth: '2px' } : {}),
+                      }}>
+                      <div className="flex items-start gap-3">
+                        <div className="flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold text-white"
+                          style={{ backgroundColor: isActive ? dayColor : '#94a3b8' }}>
+                          {cardLabel}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          {viewDay === ALL_DAYS && (
+                            <span className="text-xs font-medium px-1.5 py-0.5 rounded-full text-white mb-1 inline-block"
+                              style={{ backgroundColor: dayColor }}>
+                              第 {dayNum} 天
+                            </span>
+                          )}
+                          {item.Time && <span className="block text-xs text-slate-400 font-mono">{item.Time}</span>}
+                          <p className={`text-sm font-medium mt-0.5 leading-snug ${isActive ? 'text-slate-900' : 'text-slate-600'}`}>
+                            {item.Activity_Name || item.Activity}
+                          </p>
+                          {item.Activity_Name && item.Activity && (
+                            <p className="text-xs text-slate-400 leading-snug whitespace-pre-wrap break-words">{item.Activity}</p>
+                          )}
+                          {item.Note && (
+                            <div className="mt-0.5 space-y-0.5">
+                              {item.Note.split('\n').map((url, i) => {
+                                const trimmed = url.trim();
+                                if (!trimmed) return null;
+                                return /^https?:\/\//.test(trimmed) ? (
+                                  <a key={i} href={trimmed} target="_blank" rel="noopener noreferrer"
+                                    className="block text-xs text-blue-500 underline break-all italic">
+                                    {trimmed}
+                                  </a>
+                                ) : (
+                                  <p key={i} className="text-xs text-slate-400 italic">{trimmed}</p>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <div className="mt-2 flex items-center gap-1.5">
+                            {isPending && <span className="flex items-center gap-1 text-xs text-slate-400"><Loader2 size={11} className="animate-spin" /> 定位中...</span>}
+                            {isFound && isManual && <span className="flex items-center gap-1 text-xs text-blue-600"><MapPin size={11} /> 手動座標</span>}
+                            {isFound && !isManual && <span className="flex items-center gap-1 text-xs text-emerald-600"><MapPin size={11} /> OSM 自動定位</span>}
+                            {isNotFound && <span className="flex items-center gap-1 text-xs text-amber-500"><AlertTriangle size={11} /> 無法定位</span>}
                           </div>
-                        )}
-                        <div className="mt-2 flex items-center gap-1.5">
-                          {isPending && <span className="flex items-center gap-1 text-xs text-slate-400"><Loader2 size={11} className="animate-spin" /> 定位中...</span>}
-                          {isFound && isManual && <span className="flex items-center gap-1 text-xs text-blue-600"><MapPin size={11} /> 手動座標</span>}
-                          {isFound && !isManual && <span className="flex items-center gap-1 text-xs text-emerald-600"><MapPin size={11} /> 自動定位</span>}
-                          {isNotFound && <span className="flex items-center gap-1 text-xs text-amber-500"><AlertTriangle size={11} /> 無法定位</span>}
                         </div>
                       </div>
                     </div>
-                  </div>
-                );
-              });
+                  );
+                });
               })()}
               <div className="flex-shrink-0 w-[7.5%]" />
             </div>

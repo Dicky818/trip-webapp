@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### Changed
+- **全面轉換為 Leaflet + OpenStreetMap（徹底移除 Google Maps JS SDK）**：
+  - 將 `MapTab.tsx` 由 Google Maps JavaScript API 遷移至原生 `leaflet` + OpenStreetMap 圖磚與 Nominatim 自動定位（含 HTML XSS 跳脫、快取 polyline 繪製、編號圓點標記與輪播聯動）
+  - 新增共用 `src/lib/nominatim.ts`，將 `ItineraryTab.tsx` 主行程與備案的地點搜尋自動補全同步改為 OpenStreetMap Nominatim（含 350ms debounce 與請求取消）
+  - 移除前端 Google Maps JS SDK 載入器、`@types/google.maps` 依賴，並收緊 `index.html` CSP（移除 `maps.googleapis.com` / `maps.gstatic.com`，放行 `nominatim.openstreetmap.org`）
+
 ---
 
 ## [0.10.0] - 2026-12-06
