@@ -8,7 +8,6 @@ import { AppProvider } from './context/AppContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { InstallPrompt } from './components/InstallPrompt';
 
 // Lazy-loaded route components for code splitting
 const HomePage = React.lazy(() => import('./pages/HomePage'));
@@ -68,7 +67,6 @@ export default function App() {
     <AuthProvider>
       <HashRouter>
         <ProtectedRoutes />
-        <InstallPrompt />
       </HashRouter>
     </AuthProvider>
   );

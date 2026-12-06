@@ -41,14 +41,14 @@ class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, {
 }
 
 if ('serviceWorker' in navigator) {
-  const workerScope = import.meta.env.BASE_URL;
-  const workerUrl = `${workerScope}sw.js`;
-  void navigator.serviceWorker.register(workerUrl, {
-    scope: workerScope,
-    updateViaCache: 'none',
-  }).then(registration => registration.update()).catch((error) => {
-    console.warn('無法檢查應用程式更新', error);
-  });
+  void navigator.serviceWorker.getRegistrations().then(registrations =>
+    Promise.all(registrations.map(registration => registration.unregister()))
+  ).catch(() => {});
+}
+if ('caches' in window) {
+  void caches.keys().then(keys =>
+    Promise.all(keys.map(key => caches.delete(key)))
+  ).catch(() => {});
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

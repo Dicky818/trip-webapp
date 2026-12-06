@@ -7,11 +7,17 @@
 
 ## [Unreleased]
 
+### Added
+- **CI 自動發布至 GitHub Pages**：於 `.github/workflows/ci.yml` 新增 `deploy` 工作，推送至 `main` 且通過驗證後自動建置並部署至 `gh-pages`（需設定 `VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY` Secrets）
+
 ### Changed
 - **全面轉換為 Leaflet + OpenStreetMap（徹底移除 Google Maps JS SDK）**：
   - 將 `MapTab.tsx` 由 Google Maps JavaScript API 遷移至原生 `leaflet` + OpenStreetMap 圖磚與 Nominatim 自動定位（含 HTML XSS 跳脫、快取 polyline 繪製、編號圓點標記與輪播聯動）
   - 新增共用 `src/lib/nominatim.ts`，將 `ItineraryTab.tsx` 主行程與備案的地點搜尋自動補全同步改為 OpenStreetMap Nominatim（含 350ms debounce 與請求取消）
   - 移除前端 Google Maps JS SDK 載入器、`@types/google.maps` 依賴，並收緊 `index.html` CSP（移除 `maps.googleapis.com` / `maps.gstatic.com`，放行 `nominatim.openstreetmap.org`）
+
+### Removed
+- **移除 PWA Service Worker 快取**：移除 `vite-plugin-pwa`、`InstallPrompt.tsx` 與 Workbox 快取設定；改於 `src/main.tsx` 主動解除舊版 Service Worker 註冊與清理 Cache Storage，並提供自毀型 `public/sw.js` 協助舊裝置自動清除殘留快取
 
 ---
 
