@@ -8,7 +8,8 @@ import { useNavigate } from 'react-router-dom';
 import { Plane, Calendar, Trash2, MapPin, Share2, Users, Link2, Copy, Check, ArrowRight, CirclePlus, Pencil } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { api, Trip } from '../api/supabaseApi';
-import { Button, Card, Modal, Input, Select, EmptyState, ConfirmDialog, Spinner } from '../components/ui';
+import { Button, Card, Modal, Input, Select, ConfirmDialog } from '../components/ui';
+import { TripCardSkeleton } from '../components/Skeleton';
 import { SUPPORTED_CURRENCIES as CURRENCIES } from '../lib/currency';
 import { dateOnly, parseLocalDate } from '../lib/date';
 
@@ -209,10 +210,20 @@ export default function HomePage() {
   return (
     <div className="space-y-6 route-enter">
       {tripsLoading ? (
-        <div className="flex justify-center py-16"><Spinner size="lg" /></div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <TripCardSkeleton />
+          <TripCardSkeleton />
+        </div>
       ) : (
         <>
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setShowJoin(true)}
+              className="min-h-11 bg-white"
+            >
+              <Users size={16} /> 加入行程
+            </Button>
             <Button onClick={() => setShowCreate(true)} className="min-h-11 bg-[#ffc91a] text-[#111111] hover:bg-[#f1b900]">
               <CirclePlus size={17} /> 新增行程
             </Button>
@@ -221,7 +232,15 @@ export default function HomePage() {
             <section className="rounded-[1.5rem] border border-[#e3ddcf] bg-white p-6 shadow-[0_12px_28px_rgba(17,17,17,0.06)] sm:p-8 route-enter-delay">
               <p className="portal-eyebrow text-[#9a7100]">TRIP / SELECT</p>
               <h2 className="mt-2 text-xl font-extrabold text-[#111111]">尚未有可開啟的行程。</h2>
-              <p className="mt-2 text-sm leading-6 text-slate-500">請按「新增行程」建立第一個旅程。</p>
+              <p className="mt-2 text-sm leading-6 text-slate-500">你可以建立第一個旅程，或輸入旅伴提供的分享碼加入協作。</p>
+              <div className="mt-5 flex flex-wrap gap-2.5">
+                <Button onClick={() => setShowCreate(true)}>
+                  <CirclePlus size={16} /> 新增行程
+                </Button>
+                <Button variant="outline" onClick={() => setShowJoin(true)}>
+                  <Users size={16} /> 輸入分享碼加入
+                </Button>
+              </div>
             </section>
           ) : (
             <div className="grid grid-cols-1 gap-4 route-enter-delay sm:grid-cols-2">
@@ -310,9 +329,9 @@ export default function HomePage() {
         footer={<Button variant="outline" onClick={() => setShareTrip(null)}>關閉</Button>}
       >
         <div className="flex flex-col gap-4">
-          <div className="bg-blue-50 rounded-xl p-4">
-            <p className="text-sm text-blue-700 font-medium mb-1">邀請協作者</p>
-            <p className="text-xs text-blue-600">分享以下分享碼和密碼給協作者，他們可以在「加入行程」中輸入後加入。旅伴姓名及分享設定只可由行程創建者修改。</p>
+          <div className="rounded-xl border border-[#f3cf59] bg-[#fff3c4] p-4">
+            <p className="mb-1 text-sm font-bold text-[#111111]">邀請協作者</p>
+            <p className="text-xs leading-5 text-[#4d3900]">分享以下分享碼和密碼給協作者，他們可以在「加入行程」中輸入後加入。旅伴姓名及分享設定只可由行程創建者修改。</p>
           </div>
 
           {shareCode ? (
@@ -320,22 +339,22 @@ export default function HomePage() {
               <div className="flex items-center gap-2">
                 <div className="flex-1">
                   <label className="text-xs font-medium text-slate-500 block mb-1">分享碼</label>
-                  <div className="flex items-center gap-2 bg-slate-50 rounded-lg px-3 py-2 border border-slate-200">
+                  <div className="flex items-center gap-2 bg-[#faf8f2] rounded-lg px-3 py-2 border border-[#e3ddcf]">
                     <span className="font-mono font-bold text-lg text-slate-900 tracking-widest flex-1">{shareCode}</span>
                     <button onClick={() => handleCopy(shareCode, 'code')}
-                      className="p-1 text-slate-400 hover:text-blue-500 transition-colors">
-                      {copiedCode ? <Check size={15} className="text-emerald-500" /> : <Copy size={15} />}
+                      className="p-1 text-slate-400 hover:text-[#111111] transition-colors">
+                      {copiedCode ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
                     </button>
                   </div>
                 </div>
                 <div className="flex-1">
                   <label className="text-xs font-medium text-slate-500 block mb-1">密碼</label>
                   {sharePassword ? (
-                    <div className="flex items-center gap-2 bg-slate-50 rounded-lg px-3 py-2 border border-slate-200">
+                    <div className="flex items-center gap-2 bg-[#faf8f2] rounded-lg px-3 py-2 border border-[#e3ddcf]">
                       <span className="font-mono font-bold text-lg text-slate-900 tracking-widest flex-1">{sharePassword}</span>
                       <button onClick={() => handleCopy(sharePassword, 'pw')}
-                        className="p-1 text-slate-400 hover:text-blue-500 transition-colors">
-                        {copiedPw ? <Check size={15} className="text-emerald-500" /> : <Copy size={15} />}
+                        className="p-1 text-slate-400 hover:text-[#111111] transition-colors">
+                        {copiedPw ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
                       </button>
                     </div>
                   ) : (
@@ -348,13 +367,13 @@ export default function HomePage() {
               {sharePassword ? (
                 <button
                   onClick={() => handleCopy(`分享碼：${shareCode}\n密碼：${sharePassword}`, 'code')}
-                  className="w-full flex items-center justify-center gap-2 py-2 text-sm text-blue-600 border border-blue-200 rounded-lg hover:bg-blue-50 transition-colors">
+                  className="w-full flex items-center justify-center gap-2 py-2.5 text-sm font-semibold text-[#111111] bg-[#ffc91a] rounded-xl hover:bg-[#f1b900] transition-colors">
                   <Link2 size={14} /> 複製分享碼和密碼
                 </button>
               ) : (
                 <button
                   onClick={() => handleCopy(shareCode, 'code')}
-                  className="w-full flex items-center justify-center gap-2 py-2 text-sm text-blue-600 border border-blue-200 rounded-lg hover:bg-blue-50 transition-colors">
+                  className="w-full flex items-center justify-center gap-2 py-2.5 text-sm font-semibold text-[#111111] bg-[#ffc91a] rounded-xl hover:bg-[#f1b900] transition-colors">
                   <Link2 size={14} /> 複製分享碼
                 </button>
               )}
@@ -387,8 +406,8 @@ export default function HomePage() {
         }
       >
         <div className="flex flex-col gap-4">
-          <div className="bg-slate-50 rounded-xl p-3">
-            <p className="text-xs text-slate-500">請向行程擁有者索取分享碼和密碼，輸入後即可加入協作。</p>
+          <div className="bg-[#faf8f2] border border-[#e3ddcf] rounded-xl p-3">
+            <p className="text-xs text-slate-600">請向行程擁有者索取分享碼和密碼，輸入後即可加入協作。</p>
           </div>
           <Input label="分享碼" required placeholder="例如：ABC123" value={joinCode}
             onChange={e => setJoinCode(e.target.value.toUpperCase())} />
@@ -473,43 +492,43 @@ function TripCard({ trip, isOwner, formatDate, getDuration, onNavigate, onEdit, 
           <span className="inline-flex items-center gap-1 text-xs font-bold text-[#9a7100]">繼續規劃 <ArrowRight size={14} /></span>
         </div>
       </div>
-      {isOwner && (
-        <div className="px-5 pb-4 flex justify-between items-center gap-2">
-          <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${status.color}`}>{status.daysText}</span>
+      <div className="px-5 pb-4 flex justify-between items-center gap-2">
+        <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${status.color}`}>{status.daysText}</span>
+        {isOwner && (
           <div className="flex gap-1">
-          {onEdit && (
-            <button
-              onClick={(e) => { e.stopPropagation(); onEdit(); }}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-[#ece7da] hover:text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
-              title="修改行程"
-              aria-label={`修改行程：${trip.Trip_Name}`}
-            >
-              <Pencil size={15} />
-            </button>
-          )}
-          {onShare && (
-            <button
-              onClick={(e) => { e.stopPropagation(); onShare(); }}
-              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-[#fff3c4] hover:text-[#9a7100]"
-              title="分享行程"
-              aria-label="分享行程"
-            >
-              <Share2 size={15} />
-            </button>
-          )}
-          {onDelete && (
-            <button
-              onClick={(e) => { e.stopPropagation(); onDelete(); }}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors"
-              title="移除行程（僅擁有者，軟刪除）"
-              aria-label="移除行程"
-            >
-              <Trash2 size={15} />
-            </button>
-          )}
+            {onEdit && (
+              <button
+                onClick={(e) => { e.stopPropagation(); onEdit(); }}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-[#ece7da] hover:text-[#111111] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111]"
+                title="修改行程"
+                aria-label={`修改行程：${trip.Trip_Name}`}
+              >
+                <Pencil size={15} />
+              </button>
+            )}
+            {onShare && (
+              <button
+                onClick={(e) => { e.stopPropagation(); onShare(); }}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-[#fff3c4] hover:text-[#9a7100]"
+                title="分享行程"
+                aria-label="分享行程"
+              >
+                <Share2 size={15} />
+              </button>
+            )}
+            {onDelete && (
+              <button
+                onClick={(e) => { e.stopPropagation(); onDelete(); }}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+                title="移除行程（僅擁有者，軟刪除）"
+                aria-label="移除行程"
+              >
+                <Trash2 size={15} />
+              </button>
+            )}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </Card>
   );
 }

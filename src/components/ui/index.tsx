@@ -1,6 +1,6 @@
 /* Design system: "編輯式旅程入口" — shared controls use Journey Yellow only
  * for decisive actions, with Ink Black focus and calm Paper White materials. */
-import { ReactNode, ButtonHTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes, useEffect, useRef } from 'react';
+import { ReactNode, ButtonHTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes, useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
 // ── Button ─────────────────────────────────────────────────
@@ -136,6 +136,7 @@ interface ModalProps {
 export function Modal({ open, onClose, title, children, footer, size = 'md' }: ModalProps) {
   const scrollYRef = useRef<number>(0);
   const modalRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
 
   useEffect(() => {
     if (open) {
@@ -177,7 +178,7 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: M
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-labelledby="modal-title"
+      aria-labelledby={titleId}
     >
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
       <div
@@ -187,7 +188,7 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: M
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <h3 id="modal-title" className="text-base font-semibold text-slate-900">{title}</h3>
+          <h3 id={titleId} className="text-base font-semibold text-slate-900">{title}</h3>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors" aria-label="關閉">
             <X size={18} />
           </button>
@@ -195,6 +196,65 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }: M
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">{children}</div>
         {footer && <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-slate-100 px-4 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-4">{footer}</div>}
       </div>
+    </div>
+  );
+}
+
+// ── DropdownMenu (click-outside & ESC aware) ───────────────
+export function DropdownMenu({
+  trigger,
+  triggerClassName = '',
+  triggerAriaLabel,
+  menuClassName = 'w-44',
+  children,
+}: {
+  trigger: ReactNode;
+  triggerClassName?: string;
+  triggerAriaLabel?: string;
+  menuClassName?: string;
+  children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); setOpen(prev => !prev); }}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={triggerAriaLabel}
+        className={triggerClassName}
+      >
+        {trigger}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className={`absolute right-0 top-[calc(100%+0.4rem)] z-50 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-[#e3ddcf] bg-white p-1.5 text-slate-700 shadow-xl ${menuClassName}`}
+        >
+          {children(() => setOpen(false))}
+        </div>
+      )}
     </div>
   );
 }
@@ -218,10 +278,10 @@ export function Badge({ children, color = 'blue' }: BadgeProps) {
   const colors = {
     blue: 'bg-blue-100 text-blue-700',
     green: 'bg-emerald-100 text-emerald-700',
-    yellow: 'bg-amber-100 text-amber-700',
+    yellow: 'bg-[#fff3c4] text-[#8a6500]',
     red: 'bg-red-100 text-red-700',
     purple: 'bg-purple-100 text-purple-700',
-    slate: 'bg-slate-100 text-slate-600',
+    slate: 'bg-[#ece7da] text-slate-700',
   };
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${colors[color]}`}>
@@ -234,7 +294,7 @@ export function Badge({ children, color = 'blue' }: BadgeProps) {
 export function Spinner({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
   const sizes = { sm: 'w-4 h-4', md: 'w-6 h-6', lg: 'w-8 h-8' };
   return (
-    <div className={`${sizes[size]} border-2 border-blue-200 border-t-blue-600 rounded-full animate-spin`} />
+    <div className={`${sizes[size]} border-2 border-[#e3ddcf] border-t-[#111111] rounded-full animate-spin`} />
   );
 }
 

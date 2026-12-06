@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { MapPin, AlertTriangle, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { MapPin, AlertTriangle, ChevronLeft, ChevronRight, Loader2, Maximize2, Minimize2, Navigation } from 'lucide-react';
 import { ItineraryItem, Trip } from '../../api/supabaseApi';
 import { supabase } from '../../lib/supabase';
 import { getDayColor } from '../../lib/dayColors';
@@ -143,6 +143,14 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
   // viewDay: 0 = All, otherwise specific day
   const [viewDay, setViewDay] = useState<number>(ALL_DAYS);
   const [cachedPolylines, setCachedPolylines] = useState<Record<string, string>>({});
+  const [mapExpanded, setMapExpanded] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      mapRef.current?.invalidateSize();
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [mapExpanded]);
 
   // Items for the current view
   const viewItems = useMemo(() => {
@@ -509,8 +517,19 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
       )}
 
       {/* Leaflet / OpenStreetMap area */}
-      <div className="relative flex-shrink-0" style={{ height: '300px' }}>
-        <div ref={mapContainerRef} style={{ width: '100%', height: '300px', zIndex: 1 }} />
+      <div
+        className="relative flex-shrink-0 transition-[height] duration-200"
+        style={{ height: mapExpanded ? '65vh' : '300px', minHeight: '300px' }}
+      >
+        <div ref={mapContainerRef} style={{ width: '100%', height: '100%', zIndex: 1 }} />
+        <button
+          type="button"
+          onClick={() => setMapExpanded(prev => !prev)}
+          className="absolute bottom-3 right-3 z-[500] inline-flex items-center gap-1.5 rounded-xl border border-[#e3ddcf] bg-white/95 px-3 py-1.5 text-xs font-bold text-[#111111] shadow-md backdrop-blur-sm transition-colors hover:bg-[#ffc91a]"
+          aria-label={mapExpanded ? '收合地圖' : '展開地圖'}
+        >
+          {mapExpanded ? <><Minimize2 size={13} /> 收合地圖</> : <><Maximize2 size={13} /> 展開地圖</>}
+        </button>
         {geocoding && (
           <div className="absolute top-2 right-2 z-[500] bg-white rounded-lg shadow px-3 py-1.5 flex items-center gap-2 text-xs text-slate-600">
             <Loader2 size={13} className="animate-spin text-[#111111]" />
@@ -562,6 +581,12 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
                   const dayNum = Number(item.Day_Number);
                   const dayColor = getDayColor(dayNum);
                   const cardLabel = viewDay === ALL_DAYS ? perDayIndex[idx] : idx + 1;
+                  const navQuery = isFound && geo.lat !== undefined && geo.lng !== undefined
+                    ? `${geo.lat},${geo.lng}`
+                    : (item.Activity_Name || item.Activity || '').trim();
+                  const navUrl = navQuery
+                    ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(navQuery)}`
+                    : '';
                   return (
                     <div key={item.Itinerary_ID} onClick={() => { userClickedCardRef.current = true; setActiveIndex(idx); scrollCarouselTo(idx); }}
                       className={`flex-shrink-0 snap-center rounded-2xl p-4 cursor-pointer transition-all duration-200 border
@@ -606,11 +631,24 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
                               })}
                             </div>
                           )}
-                          <div className="mt-2 flex items-center gap-1.5">
-                            {isPending && <span className="flex items-center gap-1 text-xs text-slate-400"><Loader2 size={11} className="animate-spin" /> 定位中...</span>}
-                            {isFound && isManual && <span className="flex items-center gap-1 text-xs text-blue-600"><MapPin size={11} /> 手動座標</span>}
-                            {isFound && !isManual && <span className="flex items-center gap-1 text-xs text-emerald-600"><MapPin size={11} /> OSM 自動定位</span>}
-                            {isNotFound && <span className="flex items-center gap-1 text-xs text-amber-500"><AlertTriangle size={11} /> 無法定位</span>}
+                          <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-1.5">
+                              {isPending && <span className="flex items-center gap-1 text-xs text-slate-400"><Loader2 size={11} className="animate-spin" /> 定位中...</span>}
+                              {isFound && isManual && <span className="flex items-center gap-1 text-xs text-[#9a7100]"><MapPin size={11} /> 手動座標</span>}
+                              {isFound && !isManual && <span className="flex items-center gap-1 text-xs text-emerald-600"><MapPin size={11} /> OSM 自動定位</span>}
+                              {isNotFound && <span className="flex items-center gap-1 text-xs text-amber-500"><AlertTriangle size={11} /> 無法定位</span>}
+                            </div>
+                            {navUrl && (
+                              <a
+                                href={navUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={e => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#f5f2e8] px-2.5 py-1 text-[11px] font-bold text-[#111111] transition-colors hover:bg-[#ffc91a]"
+                              >
+                                <Navigation size={11} /> 開啟導航
+                              </a>
+                            )}
                           </div>
                         </div>
                       </div>

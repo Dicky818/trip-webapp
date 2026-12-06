@@ -3,16 +3,15 @@
  * visible sync state, one clear save outcome, and a safe short recovery path.
  */
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Plus, Trash2, Edit2, DollarSign, BarChart2, RefreshCw, ArrowRight, Table2, CheckCircle2, Circle, UserCog, ChevronDown, ChevronRight, GripVertical, Download, Tag, X, Camera, ReceiptText, MoreHorizontal } from 'lucide-react';
+import { Plus, Trash2, Edit2, DollarSign, BarChart2, RefreshCw, ArrowRight, Table2, UserCog, ChevronDown, ChevronRight, Download, Tag, X, Camera, ReceiptText, MoreHorizontal, Search } from 'lucide-react';
 import {
   DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragEndEvent,
 } from '@dnd-kit/core';
 import {
-  SortableContext, verticalListSortingStrategy, useSortable, arrayMove,
+  SortableContext, verticalListSortingStrategy, arrayMove,
 } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
-import { api, Trip, Expense, TripMember, Settlement, Category, ReceiptAnalysis, FlightSegment, calculateFlightDuration } from '../../api/supabaseApi';
-import { Button, Modal, Input, Select, EmptyState, ConfirmDialog, Spinner, Badge, Card } from '../../components/ui';
+import { api, Trip, Expense, TripMember, Settlement, ReceiptAnalysis, FlightSegment, calculateFlightDuration } from '../../api/supabaseApi';
+import { Button, DropdownMenu, Modal, Input, Select, EmptyState, ConfirmDialog, Spinner, Badge, Card } from '../../components/ui';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 // Offline sync is dynamically imported when needed (see handleSaveExpense)
@@ -73,6 +72,11 @@ export default function ExpensesTab({ trip }: Props) {
 
   // Category management
   const [showCategoryModal, setShowCategoryModal] = useState(false);
+
+  // Quick search & filter for expense list
+  const [expenseSearch, setExpenseSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'unsettled' | 'settled'>('all');
+  const [payerFilter, setPayerFilter] = useState<string>('all');
 
   // Collapsible date groups
   const [collapsedDates, setCollapsedDates] = useState<Set<string>>(new Set());
@@ -691,9 +695,34 @@ export default function ExpensesTab({ trip }: Props) {
       </div>
 
       {/* ── 支出列表 ── */}
-      {activeSubTab === 'list' && (
+      {activeSubTab === 'list' && (() => {
+        const payerOptions = Array.from(new Set(expenses.map(e => e.Payer).filter(Boolean)));
+        const searchTerm = expenseSearch.trim().toLowerCase();
+        const isFiltering = Boolean(searchTerm || statusFilter !== 'all' || payerFilter !== 'all');
+        const filteredExpenses = expenses.filter(exp => {
+          if (statusFilter === 'settled' && !isSettled(exp)) return false;
+          if (statusFilter === 'unsettled' && isSettled(exp)) return false;
+          if (payerFilter !== 'all' && exp.Payer !== payerFilter) return false;
+          if (searchTerm) {
+            const haystack = [
+              exp.Main_Category,
+              exp.Sub_Category,
+              exp.Note,
+              exp.Payer,
+              exp.Splitters,
+              String(exp.Original_Amount ?? ''),
+              String(exp.Base_Amount ?? ''),
+              exp.Date,
+            ].join(' ').toLowerCase();
+            if (!haystack.includes(searchTerm)) return false;
+          }
+          return true;
+        });
+        const filteredTotal = filteredExpenses.reduce((sum, e) => sum + (parseFloat(String(e.Base_Amount)) || 0), 0);
+
+        return (
         <div>
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
             <div>
               <p className="text-sm text-slate-500">
                 合計：<span className="font-bold text-slate-900">{trip.Base_Currency} {totalBase.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
@@ -703,34 +732,129 @@ export default function ExpensesTab({ trip }: Props) {
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <details className="relative">
-                <summary className="list-none inline-flex cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white p-2 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"><MoreHorizontal size={16} /><span className="sr-only">更多支出工具</span></summary>
-                <div className="absolute right-0 top-[calc(100%+0.5rem)] z-20 min-w-32 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
-                  <button onClick={() => setShowCategoryModal(true)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Tag size={14} /> 管理分類</button>
-                  <button onClick={handleDownloadCSV} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Download size={14} /> 下載 CSV</button>
-                </div>
-              </details>
+              <DropdownMenu
+                trigger={<MoreHorizontal size={16} />}
+                triggerAriaLabel="更多支出工具"
+                triggerClassName="inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#e3ddcf] bg-white p-2 text-slate-500 transition-colors hover:bg-[#faf8f2] hover:text-[#111111]"
+                menuClassName="min-w-36"
+              >
+                {(close) => (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => { close(); setShowCategoryModal(true); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-[#f5f2e8]"
+                    >
+                      <Tag size={14} /> 管理分類
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { close(); handleDownloadCSV(); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-[#f5f2e8]"
+                    >
+                      <Download size={14} /> 下載 CSV
+                    </button>
+                  </>
+                )}
+              </DropdownMenu>
               <Button size="sm" onClick={() => openExpenseModal()}>
                 <Plus size={14} /> 💳 新增支出
               </Button>
             </div>
           </div>
 
+          {/* Search & Filter Toolbar */}
+          {expenses.length > 0 && (
+            <div className="mb-4 rounded-xl border border-[#e3ddcf] bg-[#faf8f2] p-2.5 space-y-2">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={expenseSearch}
+                    onChange={e => setExpenseSearch(e.target.value)}
+                    placeholder="搜尋分類、備註、付款人或金額..."
+                    aria-label="搜尋支出"
+                    className="w-full rounded-lg border border-[#c9c1af] bg-white pl-8 pr-8 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#111111]"
+                  />
+                  {expenseSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setExpenseSearch('')}
+                      aria-label="清除搜尋"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#111111]"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="inline-flex rounded-lg border border-[#e3ddcf] bg-white p-0.5 text-[11px] font-semibold">
+                    {([['all', '全部'], ['unsettled', '未結清'], ['settled', '已結清']] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setStatusFilter(key)}
+                        className={`rounded-md px-2.5 py-1 transition-colors ${statusFilter === key ? 'bg-[#111111] text-[#ffc91a]' : 'text-slate-600 hover:text-[#111111]'}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {payerOptions.length > 1 && (
+                    <select
+                      value={payerFilter}
+                      onChange={e => setPayerFilter(e.target.value)}
+                      aria-label="依付款人篩選"
+                      className="rounded-lg border border-[#c9c1af] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#111111]"
+                    >
+                      <option value="all">所有付款人</option>
+                      {payerOptions.map(payer => (
+                        <option key={payer} value={payer}>{payer}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+              {isFiltering && (
+                <div className="flex items-center justify-between text-[11px] text-slate-600 px-0.5">
+                  <span>
+                    符合 <strong className="text-[#111111]">{filteredExpenses.length}</strong> / {expenses.length} 筆 · 小計 <strong className="text-[#111111]">{trip.Base_Currency} {filteredTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { setExpenseSearch(''); setStatusFilter('all'); setPayerFilter('all'); }}
+                    className="font-semibold text-[#9a7100] hover:underline"
+                  >
+                    重設篩選
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {expenses.length === 0 ? (
             <EmptyState icon={<DollarSign size={32} />} title="尚無支出記錄" description="點擊「新增支出」開始記錄" />
+          ) : filteredExpenses.length === 0 ? (
+            <EmptyState
+              icon={<Search size={28} />}
+              title="找不到符合條件的支出"
+              description="嘗試調整關鍵字或重設篩選條件"
+              action={<Button size="sm" variant="outline" onClick={() => { setExpenseSearch(''); setStatusFilter('all'); setPayerFilter('all'); }}>重設篩選</Button>}
+            />
           ) : (
             <div className="space-y-2">
               {(() => {
-                // Group expenses by date
+                // Group filtered expenses by date
                 const groups: Record<string, Expense[]> = {};
-                expenses.forEach(exp => {
+                filteredExpenses.forEach(exp => {
                   const d = exp.Date || '（未填日期）';
                   if (!groups[d]) groups[d] = [];
                   groups[d].push(exp);
                 });
                 const sortedDates = Object.keys(groups).sort();
                 return <>
-                  {sortedDates.length > 1 && <p className="px-1 text-[11px] font-medium text-blue-500 sm:hidden">← 左右滑動切換日期 →</p>}
+                  {sortedDates.length > 1 && <p className="px-1 text-[11px] font-medium text-[#9a7100] sm:hidden">← 左右滑動切換日期 →</p>}
                   <div className="-mx-5 flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-5 pb-2 scrollbar-hide touch-pan-x">
                   {sortedDates.map(date => {
                   const isCollapsed = collapsedDates.has(date);
@@ -749,21 +873,21 @@ export default function ExpensesTab({ trip }: Props) {
                     : rawExpenses;
                   const dateTotal = dateExpenses.reduce((s, e) => s + (parseFloat(String(e.Base_Amount)) || 0), 0);
                   return (
-                    <div key={date} className="w-[min(88vw,34rem)] flex-none snap-start overflow-hidden rounded-xl border border-slate-200 bg-white">
+                    <div key={date} className="w-[min(88vw,34rem)] flex-none snap-start overflow-hidden rounded-xl border border-[#e3ddcf] bg-white">
                       {/* Date header - clickable to collapse */}
                       <div
-                        className="flex items-center justify-between px-3 py-2.5 bg-slate-50 cursor-pointer hover:bg-slate-100 transition-colors"
+                        className="flex items-center justify-between px-3 py-2.5 bg-[#faf8f2] cursor-pointer hover:bg-[#f5f2e8] transition-colors"
                         onClick={() => toggleDate(date)}
                       >
                         <div className="flex items-center gap-2">
                           <span className="text-slate-400">
                             {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
                           </span>
-                          <span className="text-xs font-semibold text-slate-700">{date}</span>
+                          <span className="text-xs font-semibold text-[#111111]">{date}</span>
                           <span className="text-xs text-slate-400">{dateExpenses.length} 項</span>
-                          {dateExpenses.length > 1 && <span className="text-[11px] text-blue-500 sm:hidden">↔ 滑動</span>}
+                          {dateExpenses.length > 1 && <span className="text-[11px] text-[#9a7100] sm:hidden">↔ 滑動</span>}
                         </div>
-                        <span className="text-xs font-semibold text-slate-600">
+                        <span className="text-xs font-semibold text-slate-700">
                           {trip.Base_Currency} {dateTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
                       </div>
@@ -801,7 +925,8 @@ export default function ExpensesTab({ trip }: Props) {
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* ── 支出分析 ── */}
       {activeSubTab === 'breakdown' && (

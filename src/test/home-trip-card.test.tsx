@@ -104,12 +104,24 @@ describe('home trip-card editing', () => {
     expect(showToast).toHaveBeenCalledWith('行程卡已更新');
   });
 
-  it('does not display the editor for a collaborative read-only card', () => {
+  it('does not display the editor for a collaborative read-only card and still shows countdown status', () => {
     trips = [makeTrip({ Trip_ID: 'trip-collaborator', Trip_Name: '同行者行程', Is_Owner: false })];
 
     render(<HomePage />);
 
     expect(screen.queryByRole('button', { name: '修改行程：同行者行程' })).not.toBeInTheDocument();
     expect(screen.getByText('協作')).toBeInTheDocument();
+    expect(screen.getByText(/天後出發|第 \d+ 天|已完成/)).toBeInTheDocument();
+  });
+
+  it('exposes the Join Trip button and opens the join modal', () => {
+    render(<HomePage />);
+
+    fireEvent.click(screen.getByRole('button', { name: /加入行程/ }));
+
+    const dialog = screen.getByRole('dialog', { name: '加入行程' });
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/分享碼/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/密碼/)).toBeInTheDocument();
   });
 });

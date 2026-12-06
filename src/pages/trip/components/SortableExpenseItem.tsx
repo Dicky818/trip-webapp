@@ -2,7 +2,7 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { CheckCircle2, Circle, Edit2, GripVertical, MoreHorizontal, Trash2 } from 'lucide-react';
 import type { Expense, Trip } from '../../../types/trip';
-import { Spinner } from '../../../components/ui';
+import { DropdownMenu, Spinner } from '../../../components/ui';
 
 interface SortableExpenseItemProps {
   exp: Expense;
@@ -35,10 +35,10 @@ export function SortableExpenseItem({
       style={style}
       className={`flex items-start gap-2 rounded-xl border p-3 scroll-mt-28 transition-[border-color,background-color,box-shadow,transform] duration-200 ${
         isRecentlySaved
-          ? 'bg-blue-50/70 border-blue-400 ring-4 ring-blue-100 shadow-sm'
+          ? 'bg-[#fff8df] border-[#ffc91a] ring-4 ring-[#ffc91a]/25 shadow-sm'
           : isSettled
             ? 'bg-slate-50 border-slate-100 opacity-60'
-            : 'bg-white border-slate-200 hover:border-blue-200'
+            : 'bg-white border-[#e3ddcf] hover:border-[#c9c1af]'
       }`}
     >
       {/* Drag handle */}
@@ -51,9 +51,9 @@ export function SortableExpenseItem({
       </button>
 
       {/* Settled toggle */}
-      <button onClick={() => onToggleSettled(exp)} className="mt-0.5 flex-shrink-0">
+      <button onClick={() => onToggleSettled(exp)} className="mt-0.5 flex-shrink-0" aria-label={isSettled ? '標記為未結清' : '標記為已結清'}>
         {settlingExpenseId === exp.Expense_ID
-          ? <Spinner />
+          ? <Spinner size="sm" />
           : isSettled
             ? <CheckCircle2 size={18} className="text-emerald-500" />
             : <Circle size={18} className="text-slate-300" />}
@@ -83,26 +83,31 @@ export function SortableExpenseItem({
             <p className="text-xs text-slate-400">{exp.Currency} {parseFloat(String(exp.Original_Amount || 0)).toLocaleString()}</p>
           )}
         </div>
-        <details className="relative">
-          <summary className="list-none cursor-pointer rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700">
-            <MoreHorizontal size={15} />
-            <span className="sr-only">更多支出操作</span>
-          </summary>
-          <div className="absolute right-0 top-[calc(100%+0.25rem)] z-20 min-w-28 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
-            <button
-              onClick={() => onEdit(exp)}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700"
-            >
-              <Edit2 size={14} /> 編輯
-            </button>
-            <button
-              onClick={() => onDelete(exp)}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-red-600 hover:bg-red-50"
-            >
-              <Trash2 size={14} /> 刪除
-            </button>
-          </div>
-        </details>
+        <DropdownMenu
+          trigger={<MoreHorizontal size={15} />}
+          triggerAriaLabel="更多支出操作"
+          triggerClassName="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-[#f5f2e8] hover:text-[#111111]"
+          menuClassName="min-w-28"
+        >
+          {(close) => (
+            <>
+              <button
+                type="button"
+                onClick={() => { close(); onEdit(exp); }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-[#f5f2e8] hover:text-[#111111]"
+              >
+                <Edit2 size={14} /> 編輯
+              </button>
+              <button
+                type="button"
+                onClick={() => { close(); onDelete(exp); }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-red-600 hover:bg-red-50"
+              >
+                <Trash2 size={14} /> 刪除
+              </button>
+            </>
+          )}
+        </DropdownMenu>
       </div>
     </div>
   );

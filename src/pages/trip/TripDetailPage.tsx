@@ -7,7 +7,8 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Plane, Map, DollarSign, Sparkles, Edit2, Check, X, Package, FileDown, MoreHorizontal } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { api, Trip } from '../../api/supabaseApi';
-import { Button, Spinner, Input, Select } from '../../components/ui';
+import { Button, DropdownMenu, Spinner, Input, Select } from '../../components/ui';
+import { TabContentSkeleton } from '../../components/Skeleton';
 import { SUPPORTED_CURRENCIES as CURRENCIES } from '../../lib/currency';
 import { formatDateZh as formatDate, parseLocalDate as parseD } from '../../lib/date';
 
@@ -29,22 +30,22 @@ const TABS = [
 // Design system: "Trip workspace tool rail" — all primary actions live after
 // trip selection, using numbered editorial cards without duplicate destinations.
 const WORKSPACE_TOOLS = [
-  { number: '01', eyebrow: 'OVERVIEW', emoji: '🧭', title: '概覽與預訂', description: '旅程健康、航班、住宿與旅伴', tab: 'info', query: '', tone: 'ink' },
-  { number: '02', eyebrow: 'TODAY', emoji: '📍', title: '今日路線', description: '下一站、今日時間表與緊湊安排', tab: 'itinerary', query: 'focus=today', tone: 'paper' },
-  { number: '03', eyebrow: 'PLAN', emoji: '🗺️', title: '規劃路線', description: '每一天的站點、地圖與備案', tab: 'itinerary', query: '', tone: 'paper' },
-  { number: '04', eyebrow: 'SPEND', emoji: '💳', title: '記錄支出', description: '收據掃描、付款與多幣別分帳', tab: 'expenses', query: '', tone: 'paper' },
-  { number: '05', eyebrow: 'PACK', emoji: '🎒', title: '打包清單', description: '出發前的必要物品準備', tab: 'packing', query: '', tone: 'paper' },
-  { number: '06', eyebrow: 'GUIDE', emoji: '✨', title: '旅程助手', description: '依行程資料整理提醒與建議', tab: 'ai', query: '', tone: 'yellow' },
-  { number: '07', eyebrow: 'DEPARTURE', emoji: '🧳', title: '出發前包', description: '行程、PDF 與離線同步準備', tab: 'info', query: 'panel=departure', tone: 'paper' },
+  { number: '01', eyebrow: 'OVERVIEW', emoji: '🧭', title: '概覽與預訂', shortTitle: '概覽', description: '旅程健康、航班、住宿與旅伴', tab: 'info', query: '', tone: 'ink' },
+  { number: '02', eyebrow: 'TODAY', emoji: '📍', title: '今日路線', shortTitle: '今日', description: '下一站、今日時間表與緊湊安排', tab: 'itinerary', query: 'focus=today', tone: 'paper' },
+  { number: '03', eyebrow: 'PLAN', emoji: '🗺️', title: '規劃路線', shortTitle: '路線', description: '每一天的站點、地圖與備案', tab: 'itinerary', query: '', tone: 'paper' },
+  { number: '04', eyebrow: 'SPEND', emoji: '💳', title: '記錄支出', shortTitle: '支出', description: '收據掃描、付款與多幣別分帳', tab: 'expenses', query: '', tone: 'paper' },
+  { number: '05', eyebrow: 'PACK', emoji: '🎒', title: '打包清單', shortTitle: '打包', description: '出發前的必要物品準備', tab: 'packing', query: '', tone: 'paper' },
+  { number: '06', eyebrow: 'GUIDE', emoji: '✨', title: '旅程助手', shortTitle: '助手', description: '依行程資料整理提醒與建議', tab: 'ai', query: '', tone: 'yellow' },
+  { number: '07', eyebrow: 'DEPARTURE', emoji: '🧳', title: '出發前包', shortTitle: '出發包', description: '行程、PDF 與離線同步準備', tab: 'info', query: 'panel=departure', tone: 'paper' },
 ] as const;
 
-function TabSpinner() {
-  return (
-    <div className="flex justify-center py-12">
-      <Spinner size="md" />
-    </div>
-  );
-}
+const MOBILE_DOCK_TOOLS = [
+  { number: '01', label: '概覽', tab: 'info', icon: Plane },
+  { number: '03', label: '路線', tab: 'itinerary', icon: Map },
+  { number: '04', label: '支出', tab: 'expenses', icon: DollarSign },
+  { number: '05', label: '打包', tab: 'packing', icon: Package },
+  { number: '06', label: '助手', tab: 'ai', icon: Sparkles },
+] as const;
 
 export default function TripDetailPage() {
   const { tripId, toolNumber } = useParams<{ tripId: string; toolNumber?: string }>();
@@ -195,13 +196,40 @@ export default function TripDetailPage() {
                 <div className="mt-3 flex flex-wrap items-center gap-3"><h1 className="text-2xl font-extrabold tracking-tight sm:text-4xl">{trip.Trip_Name}</h1><span className={`rounded-full border px-2.5 py-1 text-xs font-bold ${tripStatus.className}`}>{tripStatus.label}</span></div>
                 <p className="mt-2 text-sm text-[#f5f2e8]/70">{formatDate(trip.Start_Date)} — {formatDate(trip.End_Date)} <span className="mx-2 text-white/25">/</span><span className="font-semibold text-[#ffc91a]">{trip.Base_Currency}</span></p>
               </div>
-              <details className="relative z-30 self-start sm:self-auto">
-                <summary className="list-none inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10"><MoreHorizontal size={16} /> 更多</summary>
-                <div className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-48 max-w-[calc(100vw-2.5rem)] overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 text-slate-700 shadow-xl">
-                  <button onClick={exportBooklet} disabled={exporting} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-slate-50 disabled:opacity-50"><FileDown size={15} className={exporting ? 'animate-pulse' : ''} /> 匯出小冊子</button>
-                  <button onClick={() => { setEditName(trip.Trip_Name); setEditStartDate(trip.Start_Date); setEditEndDate(trip.End_Date); setEditCurrency(trip.Base_Currency); setEditingName(true); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-slate-50"><Edit2 size={15} /> 編輯行程</button>
-                </div>
-              </details>
+              <div className="self-start sm:self-auto">
+                <DropdownMenu
+                  trigger={<><MoreHorizontal size={16} /> 更多</>}
+                  triggerClassName="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/15 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10"
+                  menuClassName="w-48"
+                >
+                  {(close) => (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => { close(); void exportBooklet(); }}
+                        disabled={exporting}
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[#f5f2e8] disabled:opacity-50"
+                      >
+                        <FileDown size={15} className={exporting ? 'animate-pulse' : ''} /> 匯出小冊子
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close();
+                          setEditName(trip.Trip_Name);
+                          setEditStartDate(trip.Start_Date);
+                          setEditEndDate(trip.End_Date);
+                          setEditCurrency(trip.Base_Currency);
+                          setEditingName(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[#f5f2e8]"
+                      >
+                        <Edit2 size={15} /> 編輯行程
+                      </button>
+                    </>
+                  )}
+                </DropdownMenu>
+              </div>
             </div>
           )}
         </div>
@@ -236,13 +264,35 @@ export default function TripDetailPage() {
 
       <section className="route-enter-delay">
         <div className="min-w-0">
-            <div className="mb-4 flex items-center gap-3 px-1">
-              <span className="text-base" aria-hidden="true">{selectedTool?.emoji || activeSection.emoji}</span>
+          {/* Desktop quick-switch pill bar */}
+          <nav aria-label="行程工具快速切換" className="mb-4 hidden sm:flex items-center gap-1.5 overflow-x-auto scrollbar-hide pb-1">
+            {WORKSPACE_TOOLS.map(tool => {
+              const isCurrent = selectedTool ? tool.number === selectedTool.number : tool.tab === activeTab && !tool.query;
+              return (
+                <button
+                  key={tool.number}
+                  type="button"
+                  onClick={() => openWorkspaceTool(tool)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition-all ${
+                    isCurrent
+                      ? 'bg-[#111111] text-[#ffc91a] shadow-sm'
+                      : 'border border-[#e3ddcf] bg-white text-slate-600 hover:bg-[#faf8f2] hover:text-[#111111]'
+                  }`}
+                >
+                  <span aria-hidden="true">{tool.emoji}</span>
+                  <span>{tool.number} {tool.shortTitle}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="mb-4 flex items-center gap-3 px-1">
+            <span className="text-base" aria-hidden="true">{selectedTool?.emoji || activeSection.emoji}</span>
             <div><p className="portal-eyebrow text-[#9b907c]">{selectedTool?.number || activeSection.number} / {selectedTool?.eyebrow || 'SECTION'}</p><h2 className="mt-0.5 text-base font-bold text-slate-950">{selectedTool?.title || activeSection.label}</h2></div>
-            </div>
+          </div>
 
           <div className="min-h-[32rem] min-w-0 overflow-visible rounded-[1.5rem] border border-[#e3ddcf] bg-white shadow-[0_12px_28px_rgba(17,17,17,0.06)]">
-            <Suspense fallback={<TabSpinner />}>
+            <Suspense fallback={<TabContentSkeleton />}>
               {activeTab === 'info' && (
                 <InfoTab
                   trip={trip}
@@ -270,6 +320,34 @@ export default function TripDetailPage() {
             </Suspense>
           </div>
         </div>
+
+        {/* Mobile fixed bottom quick dock */}
+        <nav
+          aria-label="行動端快捷切換"
+          className="fixed bottom-3 left-3 right-3 z-40 sm:hidden rounded-2xl border border-white/10 bg-[#111111]/95 px-2 py-1.5 shadow-[0_14px_36px_rgba(17,17,17,0.35)] backdrop-blur-md"
+          style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
+        >
+          <div className="grid grid-cols-5 gap-1">
+            {MOBILE_DOCK_TOOLS.map(item => {
+              const Icon = item.icon;
+              const active = activeTab === item.tab;
+              const matchedTool = WORKSPACE_TOOLS.find(t => t.number === item.number)!;
+              return (
+                <button
+                  key={item.number}
+                  type="button"
+                  onClick={() => openWorkspaceTool(matchedTool)}
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-[11px] font-bold transition-colors ${
+                    active ? 'bg-[#ffc91a] text-[#111111]' : 'text-[#f5f2e8]/75 hover:text-white'
+                  }`}
+                >
+                  <Icon size={16} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
       </section>
       )}
 

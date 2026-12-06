@@ -34,6 +34,7 @@ export default function PackingListTab({ trip }: Props) {
   const [showAddItem, setShowAddItem] = useState(false);
   const [newItemName, setNewItemName] = useState('');
   const [newItemCategory, setNewItemCategory] = useState('其他');
+  const [filterMode, setFilterMode] = useState<'all' | 'unpacked'>('all');
 
   // Load from Supabase cloud table when available; gracefully fall back to localStorage offline
   useEffect(() => {
@@ -73,15 +74,20 @@ export default function PackingListTab({ trip }: Props) {
     }
   }, [items, storageKey]);
 
+  const visibleItems = useMemo(
+    () => (filterMode === 'unpacked' ? items.filter(i => !i.checked) : items),
+    [items, filterMode],
+  );
+
   // Group items by category
   const grouped = useMemo(() => {
     const map: Record<string, PackingItem[]> = {};
-    items.forEach(item => {
+    visibleItems.forEach(item => {
       if (!map[item.category]) map[item.category] = [];
       map[item.category].push(item);
     });
     return map;
-  }, [items]);
+  }, [visibleItems]);
 
   const categories = Object.keys(grouped).sort((a, b) => {
     const order = Object.keys(DEFAULT_CATEGORIES);
@@ -91,6 +97,7 @@ export default function PackingListTab({ trip }: Props) {
   // Progress
   const totalItems = items.length;
   const checkedItems = items.filter(i => i.checked).length;
+  const unpackedCount = totalItems - checkedItems;
   const progress = totalItems > 0 ? Math.round((checkedItems / totalItems) * 100) : 0;
 
   const toggleItem = (id: string) => {
@@ -170,49 +177,72 @@ export default function PackingListTab({ trip }: Props) {
 
   return (
     <div className="p-5 space-y-4">
-      {/* Progress Header */}
-      <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl p-4 border border-blue-100">
-        <div className="flex items-center justify-between mb-2">
-          <div className="flex items-center gap-2">
-            <Package size={18} className="text-blue-600" />
-            <span className="text-sm font-semibold text-slate-800">行李準備進度</span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-medium text-slate-500">
-              {cloudSynced ? <><Cloud size={11} className="text-emerald-600" /> 雲端同步</> : <><CloudOff size={11} /> 本機保存</>}
-            </span>
+      {/* Progress Header (Ink Black + Journey Yellow) */}
+      <div className="portal-pass relative overflow-hidden rounded-2xl p-4 sm:p-5 text-white">
+        <div className="absolute inset-0 route-grid opacity-35" />
+        <div className="relative">
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Package size={18} className="text-[#ffc91a]" />
+              <span className="text-sm font-bold text-white">行李準備進度</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-[#f5f2e8]/80">
+                {cloudSynced ? <><Cloud size={11} className="text-[#ffc91a]" /> 雲端同步</> : <><CloudOff size={11} /> 本機保存</>}
+              </span>
+            </div>
+            <span className="text-sm font-extrabold text-[#ffc91a]">{progress}%</span>
           </div>
-          <span className="text-sm font-bold text-blue-600">{progress}%</span>
+          <div className="w-full h-2.5 bg-white/15 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-[#ffc91a] rounded-full transition-all duration-500"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+          <p className="text-xs text-[#f5f2e8]/70 mt-2">
+            已確認 {checkedItems} / {totalItems} 項物品{unpackedCount > 0 ? ` · 尚餘 ${unpackedCount} 項未打包` : totalItems > 0 ? ' · 全部準備完成！' : ''}
+          </p>
         </div>
-        <div className="w-full h-2.5 bg-blue-100 rounded-full overflow-hidden">
-          <div
-            className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full transition-all duration-500"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
-        <p className="text-xs text-slate-500 mt-1.5">
-          已確認 {checkedItems} / {totalItems} 項物品
-        </p>
       </div>
 
-      {/* Actions */}
-      <div className="flex gap-2 flex-wrap">
-        <Button size="sm" variant="outline" onClick={() => setShowAddItem(true)}>
-          <Plus size={14} /> 新增物品
-        </Button>
-        {items.length === 0 && (
-          <Button size="sm" onClick={() => void loadDefaults()}>
-            <Package size={14} /> 載入預設清單
+      {/* Actions & Filter */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex gap-2 flex-wrap">
+          <Button size="sm" variant="outline" onClick={() => setShowAddItem(true)}>
+            <Plus size={14} /> 新增物品
           </Button>
-        )}
+          {items.length === 0 && (
+            <Button size="sm" onClick={() => void loadDefaults()}>
+              <Package size={14} /> 載入預設清單
+            </Button>
+          )}
+          {items.length > 0 && (
+            <Button size="sm" variant="ghost" onClick={() => void loadDefaults()}>
+              補充預設項目
+            </Button>
+          )}
+        </div>
         {items.length > 0 && (
-          <Button size="sm" variant="ghost" onClick={() => void loadDefaults()}>
-            補充預設項目
-          </Button>
+          <div className="inline-flex rounded-xl border border-[#e3ddcf] bg-[#faf8f2] p-0.5 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setFilterMode('all')}
+              className={`rounded-lg px-2.5 py-1 transition-colors ${filterMode === 'all' ? 'bg-[#111111] text-[#ffc91a]' : 'text-slate-600 hover:text-[#111111]'}`}
+            >
+              全部 ({totalItems})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode('unpacked')}
+              className={`rounded-lg px-2.5 py-1 transition-colors ${filterMode === 'unpacked' ? 'bg-[#111111] text-[#ffc91a]' : 'text-slate-600 hover:text-[#111111]'}`}
+            >
+              未打包 ({unpackedCount})
+            </button>
+          </div>
         )}
       </div>
 
       {/* Add Item Inline */}
       {showAddItem && (
-        <div className="flex gap-2 items-end bg-slate-50 rounded-xl p-3 border border-slate-200">
+        <div className="flex flex-col sm:flex-row gap-2 sm:items-end bg-[#faf8f2] rounded-xl p-3 border border-[#e3ddcf]">
           <div className="flex-1">
             <Input
               label="物品名稱"
@@ -222,20 +252,22 @@ export default function PackingListTab({ trip }: Props) {
               onKeyDown={e => { if (e.key === 'Enter') void addItem(); }}
             />
           </div>
-          <div className="w-32">
+          <div className="sm:w-32">
             <label className="text-sm font-medium text-slate-700 block mb-1">分類</label>
             <select
               value={newItemCategory}
               onChange={e => setNewItemCategory(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full rounded-lg border border-[#c9c1af] px-2.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#111111]"
             >
               {Object.keys(DEFAULT_CATEGORIES).map(cat => (
                 <option key={cat} value={cat}>{cat}</option>
               ))}
             </select>
           </div>
-          <Button size="sm" onClick={() => void addItem()}>新增</Button>
-          <Button size="sm" variant="ghost" onClick={() => setShowAddItem(false)}>取消</Button>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => void addItem()}>新增</Button>
+            <Button size="sm" variant="ghost" onClick={() => setShowAddItem(false)}>取消</Button>
+          </div>
         </div>
       )}
 
@@ -247,6 +279,13 @@ export default function PackingListTab({ trip }: Props) {
           description="點擊「載入預設清單」快速開始，或手動新增物品"
           action={<Button onClick={() => void loadDefaults()}><Package size={15} /> 載入預設清單</Button>}
         />
+      ) : visibleItems.length === 0 ? (
+        <EmptyState
+          icon={<CheckSquare size={32} className="text-emerald-500" />}
+          title="所有物品都已打包完成！"
+          description="可切換回「全部」檢視完整清單"
+          action={<Button size="sm" variant="outline" onClick={() => setFilterMode('all')}>檢視全部項目</Button>}
+        />
       ) : (
         <div className="space-y-3">
           {categories.map(cat => {
@@ -255,19 +294,19 @@ export default function PackingListTab({ trip }: Props) {
             const isCollapsed = collapsedCategories.has(cat);
 
             return (
-              <div key={cat} className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+              <div key={cat} className="border border-[#e3ddcf] rounded-xl overflow-hidden bg-white">
                 <button
                   onClick={() => toggleCategory(cat)}
-                  className="w-full flex items-center justify-between px-4 py-2.5 bg-slate-50 hover:bg-slate-100 transition-colors"
+                  className="w-full flex items-center justify-between px-4 py-2.5 bg-[#faf8f2] hover:bg-[#f5f2e8] transition-colors"
                 >
                   <div className="flex items-center gap-2">
                     {isCollapsed ? <ChevronRight size={15} className="text-slate-400" /> : <ChevronDown size={15} className="text-slate-400" />}
-                    <span className="text-sm font-semibold text-slate-800">{cat}</span>
+                    <span className="text-sm font-semibold text-[#111111]">{cat}</span>
                   </div>
                   <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${
                     catChecked === catItems.length
-                      ? 'bg-emerald-100 text-emerald-700'
-                      : 'bg-slate-200 text-slate-600'
+                      ? 'bg-[#111111] text-[#ffc91a]'
+                      : 'bg-[#ece7da] text-slate-700'
                   }`}>
                     {catChecked}/{catItems.length}
                   </span>
@@ -278,24 +317,26 @@ export default function PackingListTab({ trip }: Props) {
                     {catItems.map(item => (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between px-4 py-2.5 hover:bg-slate-50 transition-colors group"
+                        className="flex items-center justify-between px-4 py-2.5 hover:bg-[#faf8f2] transition-colors group"
                       >
                         <button
                           onClick={() => toggleItem(item.id)}
-                          className="flex items-center gap-3 flex-1 text-left"
+                          className="flex items-center gap-3 flex-1 text-left min-h-9"
                         >
                           {item.checked ? (
-                            <CheckSquare size={18} className="text-blue-600 flex-shrink-0" />
+                            <CheckSquare size={18} className="text-[#111111] flex-shrink-0" />
                           ) : (
-                            <Square size={18} className="text-slate-300 flex-shrink-0" />
+                            <Square size={18} className="text-[#c9c1af] flex-shrink-0" />
                           )}
-                          <span className={`text-sm ${item.checked ? 'line-through text-slate-400' : 'text-slate-700'}`}>
+                          <span className={`text-sm ${item.checked ? 'line-through text-slate-400' : 'text-slate-800'}`}>
                             {item.name}
                           </span>
                         </button>
                         <button
+                          type="button"
                           onClick={() => deleteItem(item.id)}
-                          className="p-1 text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-all"
+                          aria-label={`刪除 ${item.name}`}
+                          className="p-2 text-slate-400 hover:text-red-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 transition-all"
                         >
                           <Trash2 size={14} />
                         </button>

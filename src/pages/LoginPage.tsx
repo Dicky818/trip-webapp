@@ -56,7 +56,7 @@ export default function LoginPage() {
         <button
           onClick={handleGoogleLogin}
           disabled={loading}
-          className="mt-8 flex w-full items-center justify-center gap-3 rounded-xl bg-[#ffc91a] px-4 py-3.5 font-bold text-[#111111] shadow-sm transition-all duration-200 hover:bg-[#f1b900] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] focus-visible:ring-offset-2"
+          className="mt-8 flex w-full items-center justify-center gap-3 rounded-xl bg-[#ffc91a] px-4 py-3.5 font-bold text-[#111111] shadow-sm transition-all duration-200 hover:bg-[#f1b900] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111] focus-visible:ring-offset-2"
         >
           {loading ? (
             <svg className="w-5 h-5 animate-spin text-gray-400" fill="none" viewBox="0 0 24 24">

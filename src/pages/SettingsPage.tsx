@@ -41,22 +41,24 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="max-w-2xl mx-auto">
+    <div className="max-w-2xl mx-auto route-enter">
       <div className="flex items-center gap-3 mb-6">
-        <div className="w-10 h-10 bg-slate-100 rounded-xl flex items-center justify-center">
-          <Settings size={20} className="text-slate-600" />
+        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#111111] shadow-[0_8px_18px_rgba(17,17,17,0.16)]">
+          <Settings size={20} className="text-[#ffc91a]" />
         </div>
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">系統設定</h1>
-          <p className="text-sm text-slate-500">設定個人顯示名稱和支出分類</p>
+          <p className="portal-eyebrow text-[#9a7100]">PREFERENCES</p>
+          <h1 className="text-2xl font-extrabold tracking-tight text-[#111111]">系統設定</h1>
         </div>
       </div>
 
       {/* 個人顯示名稱 */}
       <Card className="p-5 mb-4">
         <div className="flex items-center gap-2 mb-4">
-          <User size={18} className="text-blue-600" />
-          <h2 className="font-semibold text-slate-900">我的顯示名稱</h2>
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#fff3c4] text-[#9a7100]">
+            <User size={16} />
+          </span>
+          <h2 className="font-bold text-[#111111]">我的顯示名稱</h2>
         </div>
         <p className="text-sm text-slate-500 mb-4">
           設定您在行程中的顯示名稱，用於支出分帳時識別付款人和分帳成員。
@@ -80,7 +82,7 @@ export default function SettingsPage() {
         )}
         {userProfile?.Display_Name && (
           <p className="text-xs text-slate-400 mt-2">
-            目前名稱：<span className="font-medium text-slate-600">{userProfile.Display_Name}</span>
+            目前名稱：<span className="font-medium text-slate-700">{userProfile.Display_Name}</span>
           </p>
         )}
       </Card>
@@ -88,8 +90,10 @@ export default function SettingsPage() {
       {/* 支出分類管理 */}
       <Card className="p-5">
         <div className="flex items-center gap-2 mb-3">
-          <Tag size={18} className="text-blue-600" />
-          <h2 className="font-semibold text-slate-900">支出分類</h2>
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#fff3c4] text-[#9a7100]">
+            <Tag size={16} />
+          </span>
+          <h2 className="font-bold text-[#111111]">支出分類</h2>
         </div>
         <CategoryManager description="全域設定，所有行程共用" addButtonVariant="outline" addButtonLabel="新增分類" />
       </Card>

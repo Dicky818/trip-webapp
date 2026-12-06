@@ -9,6 +9,12 @@
 
 ### Added
 - **CI 自動發布至 GitHub Pages**：於 `.github/workflows/ci.yml` 新增 `deploy` 工作，推送至 `main` 且通過驗證後自動建置並部署至 `gh-pages`（需設定 `VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY` Secrets）
+- **UI/UX 全面優化**：
+  - 首頁補回「加入行程」入口（頂部列與空狀態）並於協作者行程卡顯示倒數狀態
+  - 行程工具詳情頁新增桌面端 01–07 快捷切換 Pill 列與手機端固定 5 格底部快捷 Dock，免退回卡片牆即可一鍵切換工具
+  - 支出清單新增即時搜尋、結清狀態（全部／未結清／已結清）與付款人快速篩選及小計統計
+  - Leaflet 地圖新增「展開／收合地圖」（`300px` ⇄ `65vh`）與輪播卡一鍵「開啟導航」連結
+  - 新增 `DropdownMenu`（點擊外部／ESC 自動關閉）、`TripCardSkeleton`／`TabContentSkeleton` 骨架屏，並統一全站設計系統色票（Spinner、PackingListTab、SettingsPage、分享 Modal、LoginPage）與修復手機端打包刪除按鈕不可見問題
 
 ### Changed
 - **全面轉換為 Leaflet + OpenStreetMap（徹底移除 Google Maps JS SDK）**：
