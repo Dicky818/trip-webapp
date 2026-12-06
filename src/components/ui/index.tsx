@@ -278,31 +278,3 @@ export function ConfirmDialog({ open, onClose, onConfirm, title, message, confir
     </Modal>
   );
 }
-
-// ── Tab Bar ────────────────────────────────────────────────
-export function TabBar({ tabs, activeTab, onChange }: {
-  tabs: Array<{ id: string; label: string; icon?: ReactNode }>;
-  activeTab: string;
-  onChange: (id: string) => void;
-}) {
-  return (
-    <div className="flex border-b border-slate-200 bg-white overflow-x-auto scrollbar-hide">
-      {tabs.map(tab => (
-        <button
-          key={tab.id}
-          onClick={() => onChange(tab.id)}
-          className={`flex items-center gap-2 px-4 sm:px-5 py-3 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap flex-shrink-0
-            ${activeTab === tab.id
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
-            }`}
-          role="tab"
-          aria-selected={activeTab === tab.id}
-        >
-          {tab.icon}
-          {tab.label}
-        </button>
-      ))}
-    </div>
-  );
-}

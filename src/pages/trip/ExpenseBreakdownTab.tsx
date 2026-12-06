@@ -121,8 +121,8 @@ export default function ExpenseBreakdownTab({ trip, expenses, tripMembers, categ
       const next = new Map(direct);
       const missing: Array<{ expenseId: string; date: string; from: string; to: string }> = [];
       results.forEach(({ expense, from, result }) => {
-        if (result.success && isFiniteRate(result.rate)) {
-          next.set(expense.Expense_ID, Number(expense.Original_Amount) * result.rate);
+        if (result.success && isFiniteRate(result.data.rate)) {
+          next.set(expense.Expense_ID, Number(expense.Original_Amount) * result.data.rate);
         } else {
           missing.push({ expenseId: expense.Expense_ID, date: expense.Date || '', from, to: targetCurrency });
         }

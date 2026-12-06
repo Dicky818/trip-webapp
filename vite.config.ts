@@ -13,7 +13,7 @@ export default defineConfig({
       // bypass stale HTTP caches and refresh when a mobile PWA regains focus.
       injectRegister: false,
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'icons.svg'],
+      includeAssets: ['favicon.svg'],
       manifest: {
         name: '旅遊規劃',
         short_name: '旅遊規劃',

@@ -207,8 +207,8 @@ export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }
   const totalExpenses = expenses.reduce((sum, e) => sum + (Number(e.Base_Amount) || 0), 0);
   return (
     <div className="p-4 sm:p-6 space-y-6">
-      <TripHealthCard trip={trip} variant="overview" onNavigate={onNavigate} />
-      <DeparturePackageCard trip={trip} variant="checklist" onNavigate={onNavigate} onExportPdf={onExportPdf} />
+      <TripHealthCard trip={trip} onNavigate={onNavigate} />
+      <DeparturePackageCard trip={trip} onNavigate={onNavigate} onExportPdf={onExportPdf} />
 
       <section className="grid grid-cols-3 divide-x divide-[#ece7da] overflow-hidden rounded-2xl border border-[#e3ddcf] bg-white shadow-[0_12px_28px_rgba(17,17,17,0.06)]">
         <div className="px-4 py-3"><p className="text-lg font-bold text-slate-950">{normalizedTravelerNames.length}</p><p className="text-xs text-slate-500">👥 旅伴</p></div>

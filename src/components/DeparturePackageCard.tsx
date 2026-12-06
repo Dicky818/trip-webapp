@@ -3,7 +3,7 @@
  * Ink Black holds the operational state, then a five-line checklist makes
  * offline readiness legible without adding a new workspace destination.
  */
-import { ArrowRight, CheckCircle2, CircleAlert, CloudDownload, CloudOff, FileDown, Plane, RefreshCw, Route, Wifi, XCircle } from 'lucide-react';
+import { CheckCircle2, CircleAlert, CloudDownload, CloudOff, FileDown, Plane, RefreshCw, Route, Wifi, XCircle } from 'lucide-react';
 import type { Trip } from '../api/supabaseApi';
 import { useApp } from '../context/AppContext';
 import { useDeparturePackage } from '../hooks/useDeparturePackage';
@@ -14,8 +14,6 @@ type NavigationTarget = 'itinerary' | 'expenses' | 'info';
 
 interface Props {
   trip: Trip;
-  variant: 'portal' | 'checklist';
-  onOpen?: () => void;
   onNavigate?: (target: NavigationTarget) => void;
   onExportPdf?: () => Promise<boolean>;
 }
@@ -41,7 +39,7 @@ function SectionIcon({ section }: { section: DepartureSection }) {
   return <XCircle size={17} className="text-[#9a7100]" aria-hidden="true" />;
 }
 
-export default function DeparturePackageCard({ trip, variant, onOpen, onNavigate, onExportPdf }: Props) {
+export default function DeparturePackageCard({ trip, onNavigate, onExportPdf }: Props) {
   const { showToast } = useApp();
   const { snapshot, readiness, isLoading, isPreparing, prepare, markPdfGenerated, online } = useDeparturePackage(trip);
   const { isSyncing, syncNow } = useOfflineSync();
@@ -73,35 +71,13 @@ export default function DeparturePackageCard({ trip, variant, onOpen, onNavigate
   };
 
   if (isLoading) {
-    return <section aria-label="正在讀取出發前包" className={`animate-pulse rounded-[1.5rem] ${variant === 'portal' ? 'border border-[#e3ddcf] bg-white p-5' : 'border border-[#e3ddcf] bg-[#f5f2e8] p-5'}`}><div className="h-3 w-32 rounded bg-slate-200" /><div className="mt-4 h-7 w-2/3 rounded bg-slate-200" /><div className="mt-3 h-4 w-1/2 rounded bg-slate-200" /></section>;
+    return <section aria-label="正在讀取出發前包" className="animate-pulse rounded-[1.5rem] border border-[#e3ddcf] bg-[#f5f2e8] p-5"><div className="h-3 w-32 rounded bg-slate-200" /><div className="mt-4 h-7 w-2/3 rounded bg-slate-200" /><div className="mt-3 h-4 w-1/2 rounded bg-slate-200" /></section>;
   }
 
   const status = readiness?.status || 'review';
   const presentation = statusPresentation(status);
   const StatusIcon = presentation.icon;
   const preparedAt = snapshot?.preparedAt ? new Date(snapshot.preparedAt).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short' }) : null;
-
-  if (variant === 'portal') {
-    return (
-      <section className="relative overflow-hidden rounded-[1.5rem] border border-[#e3ddcf] bg-white p-5 shadow-[0_12px_28px_rgba(17,17,17,0.06)]" aria-labelledby="departure-package-portal">
-        <div className="absolute -right-10 -top-12 h-32 w-32 rounded-full bg-[#ffc91a]/30 blur-3xl" />
-        <div className="relative">
-          <div className="flex items-start justify-between gap-3">
-            <div><p className="portal-eyebrow text-[#9b907c]">09 / DEPARTURE PACKAGE</p><h2 id="departure-package-portal" className="mt-3 text-xl font-extrabold tracking-tight text-[#111111]">出發前包</h2></div>
-            <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${presentation.className}`}><StatusIcon size={14} /> {snapshot ? presentation.label : '尚未建立'}</span>
-          </div>
-          <p className="mt-2 max-w-xl text-sm leading-6 text-slate-600">將行程、航班、住宿、PDF 與同步狀態整理到此裝置；地圖與旅程助手仍需要網絡。</p>
-          <div className="mt-5 flex flex-wrap items-center gap-3">
-            <button type="button" onClick={handlePrepare} disabled={isPreparing || !online} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#ffc91a] px-4 py-2.5 text-sm font-bold text-[#111111] transition-colors hover:bg-[#f1b900] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.98]">
-              <RefreshCw size={16} className={isPreparing ? 'animate-spin' : ''} /> {isPreparing ? '正在更新…' : '更新出發前包'}
-            </button>
-            {onOpen && <button type="button" onClick={onOpen} className="inline-flex min-h-11 items-center gap-1.5 px-1 text-sm font-bold text-[#111111] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111] focus-visible:ring-offset-2"><Route size={16} /> 查看五項清單 <ArrowRight size={15} /></button>}
-          </div>
-          <p className="mt-3 text-[11px] font-medium text-slate-400">{preparedAt ? `此裝置更新於 ${preparedAt}` : '尚未儲存任何離線準備資料'}{!online && ' · 目前離線'}</p>
-        </div>
-      </section>
-    );
-  }
 
   const sections = readiness?.sections;
   return (

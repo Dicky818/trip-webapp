@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Settings, User, Tag, Plus, X, Check } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { api, Category } from '../api/supabaseApi';
-import { Button, Card, Input, Modal, ConfirmDialog, Badge, Spinner } from '../components/ui';
+import { Button, Card, Input, Modal, ConfirmDialog, Spinner } from '../components/ui';
 
 export default function SettingsPage() {
   const { userProfile, fetchUserProfile, profileLoading, categories, fetchCategories, categoriesLoading, showToast } = useApp();

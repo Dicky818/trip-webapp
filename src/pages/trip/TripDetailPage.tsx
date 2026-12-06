@@ -4,7 +4,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
  * Design system: "Numbered trip desk" — the selected-trip landing screen is
  * card-only. A number opens its own detail URL and provides a clear return path.
  */
-import { ArrowLeft, Plane, Map, DollarSign, Sparkles, Edit2, Check, X, Package, Clock, FileDown, MoreHorizontal } from 'lucide-react';
+import { ArrowLeft, Plane, Map, DollarSign, Sparkles, Edit2, Check, X, Package, FileDown, MoreHorizontal } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { api, Trip } from '../../api/supabaseApi';
 import { Button, Spinner, Input, Select } from '../../components/ui';
@@ -27,18 +27,15 @@ const TABS = [
 ];
 
 // Design system: "Trip workspace tool rail" — all primary actions live after
-// trip selection, using the same numbered editorial cards from 01 through 09.
+// trip selection, using numbered editorial cards without duplicate destinations.
 const WORKSPACE_TOOLS = [
-  { number: '01', eyebrow: 'OVERVIEW', emoji: '🧭', title: '概覽', description: '旅程摘要、健康與出發準備', tab: 'info', query: '', tone: 'ink' },
-  { number: '02', eyebrow: 'NOW', emoji: '📍', title: '今日路線', description: '下一站、時間與交通', tab: 'itinerary', query: 'focus=today', tone: 'paper' },
-  { number: '03', eyebrow: 'PLAN', emoji: '🗺️', title: '規劃路線', description: '每一天的站點與備案', tab: 'itinerary', query: '', tone: 'paper' },
-  { number: '04', eyebrow: 'SPEND', emoji: '💳', title: '記錄支出', description: '收據、付款與分帳', tab: 'expenses', query: '', tone: 'paper' },
-  { number: '05', eyebrow: 'STAY', emoji: '✈️', title: '航班與住宿', description: '入住、航班與確認資料', tab: 'info', query: '', tone: 'paper' },
-  { number: '06', eyebrow: 'PACK', emoji: '🎒', title: '打包清單', description: '出發前的必要準備', tab: 'packing', query: '', tone: 'paper' },
-  { number: '07', eyebrow: 'GUIDE', emoji: '✨', title: '旅程助手', description: '依目前資料整理提醒', tab: 'ai', query: '', tone: 'paper' },
-  { number: '08', eyebrow: 'SUPPORT', emoji: '💬', title: '旅程支援', description: '連線提示與旅程提醒', tab: 'ai', query: '', tone: 'yellow' },
-  { number: '09', eyebrow: 'OPERATIONS', emoji: '⏱️', title: '今日作戰', description: '查看今天的緊湊安排', tab: 'itinerary', query: 'focus=today', tone: 'paper' },
-  { number: '10', eyebrow: 'DEPARTURE', emoji: '🧳', title: '出發前包', description: '行程、PDF 與同步準備', tab: 'info', query: 'panel=departure', tone: 'paper' },
+  { number: '01', eyebrow: 'OVERVIEW', emoji: '🧭', title: '概覽與預訂', description: '旅程健康、航班、住宿與旅伴', tab: 'info', query: '', tone: 'ink' },
+  { number: '02', eyebrow: 'TODAY', emoji: '📍', title: '今日路線', description: '下一站、今日時間表與緊湊安排', tab: 'itinerary', query: 'focus=today', tone: 'paper' },
+  { number: '03', eyebrow: 'PLAN', emoji: '🗺️', title: '規劃路線', description: '每一天的站點、地圖與備案', tab: 'itinerary', query: '', tone: 'paper' },
+  { number: '04', eyebrow: 'SPEND', emoji: '💳', title: '記錄支出', description: '收據掃描、付款與多幣別分帳', tab: 'expenses', query: '', tone: 'paper' },
+  { number: '05', eyebrow: 'PACK', emoji: '🎒', title: '打包清單', description: '出發前的必要物品準備', tab: 'packing', query: '', tone: 'paper' },
+  { number: '06', eyebrow: 'GUIDE', emoji: '✨', title: '旅程助手', description: '依行程資料整理提醒與建議', tab: 'ai', query: '', tone: 'yellow' },
+  { number: '07', eyebrow: 'DEPARTURE', emoji: '🧳', title: '出發前包', description: '行程、PDF 與離線同步準備', tab: 'info', query: 'panel=departure', tone: 'paper' },
 ] as const;
 
 function TabSpinner() {
@@ -84,13 +81,15 @@ export default function TripDetailPage() {
 
   useEffect(() => { fetchTrip(); }, [tripId]);
 
+  const requestedTab = searchParams.get('tab');
+  const hasRequestedTab = Boolean(requestedTab && TABS.some(tab => tab.id === requestedTab));
+
   useEffect(() => {
-    const requestedTab = searchParams.get('tab');
-    if (requestedTab && TABS.some(tab => tab.id === requestedTab)) setActiveTab(requestedTab);
-  }, [searchParams]);
+    if (requestedTab && hasRequestedTab) setActiveTab(requestedTab);
+  }, [requestedTab, hasRequestedTab]);
 
   const selectedTool = WORKSPACE_TOOLS.find(tool => tool.number === toolNumber);
-  const isToolDetail = Boolean(selectedTool);
+  const isToolDetail = Boolean(selectedTool || hasRequestedTab);
 
   useEffect(() => {
     if (selectedTool) setActiveTab(selectedTool.tab);
@@ -252,7 +251,26 @@ export default function TripDetailPage() {
 
           <div className="min-h-[32rem] min-w-0 overflow-visible rounded-[1.5rem] border border-[#e3ddcf] bg-white shadow-[0_12px_28px_rgba(17,17,17,0.06)]">
             <Suspense fallback={<TabSpinner />}>
-              {activeTab === 'info' && <InfoTab trip={trip} onTripUpdated={fetchTrip} onExportPdf={exportBooklet} onNavigate={(target, focusToday, openLens, focusItemIds) => navigate(`/trip/${trip.Trip_ID}?tab=${target}${focusToday ? '&focus=today' : ''}${openLens ? '&lens=load' : ''}${focusItemIds?.length ? `&focusItems=${encodeURIComponent(focusItemIds.join(','))}` : ''}`)} />}
+              {activeTab === 'info' && (
+                <InfoTab
+                  trip={trip}
+                  onTripUpdated={fetchTrip}
+                  onExportPdf={exportBooklet}
+                  onNavigate={(target, focusToday, openLens, focusItemIds) => {
+                    const targetTool = target === 'itinerary'
+                      ? (focusToday ? '02' : '03')
+                      : target === 'expenses'
+                        ? '04'
+                        : '01';
+                    const params = new URLSearchParams();
+                    if (focusToday) params.set('focus', 'today');
+                    if (openLens) params.set('lens', 'load');
+                    if (focusItemIds?.length) params.set('focusItems', focusItemIds.join(','));
+                    const qs = params.toString();
+                    navigate(`/trip/${trip.Trip_ID}/tool/${targetTool}${qs ? `?${qs}` : ''}`);
+                  }}
+                />
+              )}
               {activeTab === 'itinerary' && <ItineraryTab trip={trip} focusToday={searchParams.get('focus') === 'today'} focusLens={searchParams.get('lens') === 'load'} focusItemIds={(searchParams.get('focusItems') || '').split(',').filter(Boolean)} />}
               {activeTab === 'expenses' && <ExpensesTab trip={trip} />}
               {activeTab === 'packing' && <PackingListTab trip={trip} />}

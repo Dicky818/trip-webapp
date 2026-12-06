@@ -49,7 +49,7 @@ export default function AITab({ trip }: Props) {
         setGenerated(true);
         showToast('AI 注意事項已生成');
       } else {
-        throw new Error(result.error || '回應格式異常');
+        throw new Error((!result.success && result.error) || '回應格式異常');
       }
     } catch (e: unknown) {
       if (controller.signal.aborted || requestId !== adviceRequestIdRef.current) return;
@@ -69,7 +69,7 @@ export default function AITab({ trip }: Props) {
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
           <Sparkles size={18} className="text-[#9a7100]" />
-          <div><p className="portal-eyebrow text-[#9a7100]">07 / TRAVEL SUPPORT</p><h3 className="mt-0.5 font-extrabold text-[#111111]">旅程助手</h3></div>
+          <div><p className="portal-eyebrow text-[#9a7100]">06 / TRAVEL SUPPORT</p><h3 className="mt-0.5 font-extrabold text-[#111111]">旅程助手</h3></div>
         </div>
         <Button
           onClick={handleGenerate}

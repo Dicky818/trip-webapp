@@ -4,7 +4,7 @@
  */
 import React, { useState } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
-import { Plane, Home, LogOut, ChevronDown, MapPinned } from 'lucide-react';
+import { Plane, Home, LogOut, ChevronDown, MapPinned, Settings } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function Layout() {
@@ -68,9 +68,17 @@ export default function Layout() {
                       <p className="text-sm font-medium text-slate-800 truncate">{displayName}</p>
                       <p className="text-xs text-slate-500 truncate">{user?.email}</p>
                     </div>
+                    <Link
+                      to="/settings"
+                      onClick={() => setShowUserMenu(false)}
+                      className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 hover:bg-[#f5f2e8] transition-colors"
+                    >
+                      <Settings size={15} />
+                      系統設定
+                    </Link>
                     <button
                       onClick={() => { setShowUserMenu(false); signOut(); }}
-                      className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors"
+                      className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors border-t border-slate-100"
                     >
                       <LogOut size={15} />
                       登出

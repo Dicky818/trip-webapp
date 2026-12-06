@@ -204,7 +204,7 @@ export interface Expense {
   Exchange_Rate: string | number;
   Base_Amount: string | number;
   Payer: string;
-  Payer_ID?: string;  // UUID reference to user_profiles.id
+  Payer_ID?: string | null;  // UUID reference to user_profiles.id
   Splitters: string;
   Splitter_IDs?: string[];  // UUID[] references to user_profiles.id
   Is_Settled?: string | boolean;
@@ -1720,14 +1720,6 @@ export const api = {
     return ok(null);
   },
 
-  // Legacy stubs for compatibility
-  getMembers: async () => ok([] as Member[]),
-  createMember: async (_body: Partial<Member>) => err('Use upsertUserProfile instead'),
-  updateMember: async (_id: string, _body: Partial<Member>) => err('Use updateTripMemberName instead'),
-  deactivateMember: async (_id: string) => err('Use updateTripMemberName instead'),
-  addTripMember: async (_body: { Trip_ID: string; Member_ID: string; Member_Name?: string }) => err('Members are now account-based'),
-  removeTripMember: async (_id: string) => err('Members are now account-based'),
-
   // ── AI ───────────────────────────────────────────────────
   generateAIAdvice: async (tripId: string, signal?: AbortSignal) => {
     if (signal?.aborted) return err('請求已取消');
@@ -1880,13 +1872,13 @@ export const api = {
   },
 
   // ── Exchange Rate ────────────────────────────────────────
-  getExchangeRate: async (from: string, to: string, signal?: AbortSignal): Promise<Result<{ rate: number; from: string; to: string }>> => {
+  getExchangeRate: async (from: string, to: string, signal?: AbortSignal) => {
     const rate = await fetchLiveExchangeRate(from, to, signal);
     if (rate === null) return err('暫時無法取得匯率，請稍後重試或手動輸入');
     return ok({ rate, from, to });
   },
 
-  getHistoricalExchangeRate: async (from: string, to: string, date: string, signal?: AbortSignal): Promise<Result<{ rate: number; from: string; to: string; date: string }>> => {
+  getHistoricalExchangeRate: async (from: string, to: string, date: string, signal?: AbortSignal) => {
     const rate = await fetchHistoricalExchangeRate(from, to, date, signal);
     if (rate === null) return err(`${date || '該日'} 暫時無法取得 ${from} → ${to} 匯率`);
     return ok({ rate, from, to, date: String(date || '').slice(0, 10) });

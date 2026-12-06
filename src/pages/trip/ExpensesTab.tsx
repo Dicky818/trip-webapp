@@ -569,7 +569,6 @@ export default function ExpensesTab({ trip }: Props) {
       showToast('請輸入 0 或以上的有效金額', 'error'); return;
     }
     if (!expenseForm.Payer) { showToast('請選擇付款人', 'error'); return; }
-    console.log('[SaveExpense] Payer:', JSON.stringify(expenseForm.Payer), 'Payer_ID:', tripMembers.find(m => m.Member_Name === expenseForm.Payer)?.Member_ID);
     setSavingExpense(true);
     try {
       const mainCategory = String(expenseForm.Main_Category || '').trim();

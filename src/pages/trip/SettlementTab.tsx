@@ -47,7 +47,7 @@ export default function SettlementTab({ trip, settlement, settlementLoading, fet
             onChange={e => handleCurrencyChange(e.target.value)}
             options={CURRENCIES.map(c => ({ value: c, label: c }))}
           />
-          <Button size="sm" variant="outline" onClick={fetchSettlement} loading={settlementLoading}>
+          <Button size="sm" variant="outline" onClick={() => fetchSettlement(displayCurrency)} loading={settlementLoading}>
             <RefreshCw size={13} /> 重新計算
           </Button>
         </div>
