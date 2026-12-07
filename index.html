@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/trip-webapp/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="theme-color" content="#111111" />
+    <link rel="apple-touch-icon" href="/trip-webapp/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" />
+    <title>旅遊規劃</title>
+
+    <!-- ── Security Headers (via meta tags, best effort on GitHub Pages) ── -->
+    <!-- Prevent MIME type sniffing -->
+    <meta http-equiv="X-Content-Type-Options" content="nosniff" />
+    <!-- Prevent clickjacking via iframe embedding -->
+    <meta http-equiv="X-Frame-Options" content="SAMEORIGIN" />
+    <!-- Control referrer information sent to external sites -->
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <!-- Content Security Policy: restrict resource origins -->
+    <meta http-equiv="Content-Security-Policy" content="
+      default-src 'self';
+      script-src 'self' 'unsafe-inline';
+      style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
+      connect-src 'self'
+        https://api.github.com
+        https://generativelanguage.googleapis.com
+        https://api.exchangerate-api.com
+        https://api.frankfurter.app
+        https://api.open-meteo.com
+        https://nominatim.openstreetmap.org;
+      img-src 'self' data: blob: https: http:;
+      font-src 'self' https://fonts.gstatic.com;
+      frame-src 'none';
+      object-src 'none';
+      base-uri 'self';
+      form-action 'self';
+    " />
+    <!-- Permissions Policy: restrict sensitive browser APIs -->
+    <meta http-equiv="Permissions-Policy" content="
+      camera=(),
+      microphone=(),
+      geolocation=(self),
+      payment=()
+    " />
+
+    <!-- ── GitHub Pages SPA redirect (with input validation) ── -->
+    <script type="text/javascript">
+      (function(l) {
+        // Only process if the search param looks like a SPA redirect path
+        // Validate: must start with '/' and only contain safe URL characters
+        if (l.search[1] === '/') {
+          var redirectPath = l.search.slice(1);
+          // Sanitize: allow only safe path characters, reject anything suspicious
+          if (/^[a-zA-Z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+$/.test(redirectPath)) {
+            var decoded = redirectPath.split('&').map(function(s) {
+              return s.replace(/~and~/g, '&');
+            }).join('?');
+            // Ensure the resulting path starts with '/' (prevent open redirect)
+            var newPath = l.pathname.slice(0, -1) + decoded + l.hash;
+            if (newPath.charAt(0) === '/') {
+              window.history.replaceState(null, null, newPath);
+            }
+          }
+        }
+      }(window.location));
+    </script>
+    <script type="module" crossorigin src="/trip-webapp/assets/index-C4JjuMb2.js"></script>
+    <link rel="modulepreload" crossorigin href="/trip-webapp/assets/rolldown-runtime-QTnfLwEv.js">
+    <link rel="modulepreload" crossorigin href="/trip-webapp/assets/githubStorage-tLrxi4sr.js">
+    <link rel="modulepreload" crossorigin href="/trip-webapp/assets/offlineSync-DIIemrpe.js">
+    <link rel="stylesheet" crossorigin href="/trip-webapp/assets/index-C4_f4CaF.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
