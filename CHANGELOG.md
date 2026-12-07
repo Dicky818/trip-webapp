@@ -5,6 +5,13 @@
 
 ---
 
+## [0.12.2] - 2026-12-07
+
+### Fixed
+- **修復「02 路線」載入錯誤（移除殘留 Supabase 引用）**：將 `TransportCard.tsx` 的路線快取改為 `localStorage` 並徹底刪除 `src/lib/supabase.ts`，修復開啟行程路線分頁時觸發 ErrorBoundary 的問題
+
+---
+
 ## [0.12.1] - 2026-12-07
 
 ### Added

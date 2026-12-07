@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Train, Car, PersonStanding, Bike, RefreshCw, ChevronDown, ChevronUp, AlertCircle, Navigation } from 'lucide-react';
 import { ItineraryItem } from '../../api/supabaseApi';
-import { supabase } from '../../lib/supabase';
 import { GOOGLE_MAPS_API_KEY as GOOGLE_ROUTES_API_KEY } from '../../lib/googleMaps';
 const CACHE_TTL_DAYS = 30;
 const DAILY_API_LIMIT = 300;
@@ -153,31 +152,28 @@ async function fetchFromGoogleRoutes(
   }
 }
 
-// Cache helpers using Supabase
+// Cache helpers using localStorage
+const ROUTE_CACHE_KEY = 'trip_route_cache_v1';
+
 async function getCachedRoute(
   originCoords: string, destCoords: string, mode: TravelMode
 ): Promise<RouteResult | null> {
   try {
-    const cutoff = new Date(Date.now() - CACHE_TTL_DAYS * 86400 * 1000).toISOString();
-    const { data } = await supabase
-      .schema('trip_planner')
-      .from('route_cache')
-      .select('*')
-      .eq('origin_coords', originCoords)
-      .eq('dest_coords', destCoords)
-      .eq('travel_mode', mode)
-      .gte('updated_at', cutoff)
-      .single();
-
-    if (!data) return null;
+    const raw = localStorage.getItem(ROUTE_CACHE_KEY);
+    if (!raw) return null;
+    const store = JSON.parse(raw) as Record<string, RouteResult & { updatedAt: number }>;
+    const key = `${originCoords}|${destCoords}|${mode}`;
+    const entry = store[key];
+    if (!entry) return null;
+    if (Date.now() - entry.updatedAt > CACHE_TTL_DAYS * 86400 * 1000) return null;
     return {
       mode,
-      duration: data.duration || 0,
-      distanceMeters: data.distance_meters || 0,
-      fareAmount: data.fare_amount ? parseFloat(data.fare_amount) : undefined,
-      fareCurrency: data.fare_currency || undefined,
-      polyline: data.polyline || undefined,
-      steps: data.steps || undefined,
+      duration: entry.duration || 0,
+      distanceMeters: entry.distanceMeters || 0,
+      fareAmount: entry.fareAmount,
+      fareCurrency: entry.fareCurrency,
+      polyline: entry.polyline,
+      steps: entry.steps,
       source: 'cache',
     };
   } catch {
@@ -189,23 +185,13 @@ async function saveRouteCache(
   originCoords: string, destCoords: string, mode: TravelMode, result: RouteResult
 ) {
   try {
-    await supabase
-      .schema('trip_planner')
-      .from('route_cache')
-      .upsert({
-        origin_coords: originCoords,
-        dest_coords: destCoords,
-        travel_mode: mode,
-        duration: result.duration,
-        distance_meters: result.distanceMeters,
-        fare_amount: result.fareAmount ?? null,
-        fare_currency: result.fareCurrency ?? null,
-        polyline: result.polyline ?? null,
-        steps: result.steps ?? null,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'origin_coords,dest_coords,travel_mode' });
+    const raw = localStorage.getItem(ROUTE_CACHE_KEY);
+    const store: Record<string, RouteResult & { updatedAt: number }> = raw ? JSON.parse(raw) : {};
+    const key = `${originCoords}|${destCoords}|${mode}`;
+    store[key] = { ...result, updatedAt: Date.now() };
+    localStorage.setItem(ROUTE_CACHE_KEY, JSON.stringify(store));
   } catch {
-    // Ignore cache save errors (table may not exist yet)
+    // Ignore storage quota errors
   }
 }
 
