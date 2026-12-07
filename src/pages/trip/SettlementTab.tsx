@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { RefreshCw, ArrowRight, Table2, Zap, BookOpen } from 'lucide-react';
+import { RefreshCw, ArrowRight, Table2, Zap, BookOpen, Copy } from 'lucide-react';
 import { api, Trip, Settlement } from '../../api/supabaseApi';
 import { Button, EmptyState, Spinner, Card, Select } from '../../components/ui';
+import { useApp } from '../../context/AppContext';
 
 import { SUPPORTED_CURRENCIES as CURRENCIES } from '../../lib/currency';
 const SETTLEMENT_CURRENCY_KEY = 'trip_settlement_currency';
@@ -14,6 +15,7 @@ interface Props {
 }
 
 export default function SettlementTab({ trip, settlement, settlementLoading, fetchSettlement }: Props) {
+  const { showToast } = useApp();
   // Display currency (persisted in localStorage)
   const [displayCurrency, setDisplayCurrency] = useState<string>(() => {
     return localStorage.getItem(SETTLEMENT_CURRENCY_KEY) || trip.Base_Currency;
@@ -34,12 +36,41 @@ export default function SettlementTab({ trip, settlement, settlementLoading, fet
   const noResolvedAmounts = Boolean(settlement?.totalExpenseCount && settlement.totalExpenseCount > 0 && settlement.resolvedExpenseCount === 0 && settlement.missingRateExpenses && settlement.missingRateExpenses.length > 0);
   const fmt = (amt: number) => noResolvedAmounts ? '—' : `${settlement?.displayCurrency || displayCurrency} ${Number(amt).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+  const handleCopySummary = async () => {
+    if (!settlement) return;
+    const cur = settlement.displayCurrency || displayCurrency;
+    const lines: string[] = [`💳 ${trip.Trip_Name} 分帳結算（${cur}）`];
+    const balances = Object.entries(settlement.memberBalances || {});
+    if (balances.length > 0) {
+      lines.push('', '【成員餘額】');
+      balances.forEach(([name, bal]) => {
+        const n = Number(bal);
+        lines.push(`• ${name}：${n >= 0 ? '+' : ''}${fmt(n)}`);
+      });
+    }
+    const transfers = settlement.settlements || [];
+    if (transfers.length > 0) {
+      lines.push('', '【建議轉帳】');
+      transfers.forEach(t => {
+        lines.push(`• ${t.from} → ${t.to}：${fmt(t.amount)}`);
+      });
+    } else {
+      lines.push('', '✅ 目前帳目已結清，無需轉帳');
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      showToast('已複製分帳結算摘要，可直接貼到群組');
+    } catch {
+      showToast('複製失敗', 'error');
+    }
+  };
+
   return (
     <div>
       {/* Header */}
       <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
         <h3 className="font-semibold text-slate-900">分帳結算</h3>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {settlementLoading && <Spinner />}
           <Select
             label=""
@@ -47,6 +78,11 @@ export default function SettlementTab({ trip, settlement, settlementLoading, fet
             onChange={e => handleCurrencyChange(e.target.value)}
             options={CURRENCIES.map(c => ({ value: c, label: c }))}
           />
+          {settlement && (
+            <Button size="sm" variant="outline" onClick={() => void handleCopySummary()}>
+              <Copy size={13} /> 複製摘要
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={() => fetchSettlement(displayCurrency)} loading={settlementLoading}>
             <RefreshCw size={13} /> 重新計算
           </Button>

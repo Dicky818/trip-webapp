@@ -555,11 +555,37 @@ export default function MapTab({ items, selectedDay, onDayChange, tripDays }: Pr
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between px-4 pt-3 pb-1 flex-shrink-0">
+            <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-1 flex-shrink-0">
               <span className="text-xs font-medium text-slate-500">
                 {viewDay === ALL_DAYS ? `全部 · ${viewItems.length} 個景點` : `第 ${viewDay} 天 · ${viewItems.length} 個景點`}
               </span>
-              <span className="text-xs text-slate-400">{activeIndex + 1} / {viewItems.length}</span>
+              <div className="flex items-center gap-2">
+                {viewDay !== ALL_DAYS && viewItems.length >= 2 && (() => {
+                  const stops = viewItems
+                    .map(it => {
+                      const g = geoResults[it.Itinerary_ID];
+                      if (g?.status === 'found' && g.lat !== undefined && g.lng !== undefined) return `${g.lat},${g.lng}`;
+                      return (it.Activity_Name || it.Activity || '').trim();
+                    })
+                    .filter(Boolean);
+                  if (stops.length < 2) return null;
+                  const origin = encodeURIComponent(stops[0]);
+                  const destination = encodeURIComponent(stops[stops.length - 1]);
+                  const waypoints = stops.slice(1, 9).map(s => encodeURIComponent(s)).join('|');
+                  const routeUrl = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}${waypoints ? `&waypoints=${waypoints}` : ''}`;
+                  return (
+                    <a
+                      href={routeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#111111] px-2.5 py-1 text-[11px] font-bold text-[#ffc91a] hover:bg-[#252525]"
+                    >
+                      <Navigation size={11} /> 多點路線
+                    </a>
+                  );
+                })()}
+                <span className="text-xs text-slate-400">{activeIndex + 1} / {viewItems.length}</span>
+              </div>
             </div>
             <div ref={carouselRef} onScroll={handleCarouselScroll}
               className="flex-1 overflow-x-auto flex gap-3 px-4 pb-4 pt-1 snap-x snap-mandatory scrollbar-hide"

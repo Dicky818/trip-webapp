@@ -11,6 +11,8 @@ import { deriveTripHealth, TripHealthSignal, TripHealthTarget } from '../lib/tri
 
 interface Props {
   trip: Trip;
+  itinerary?: ItineraryItem[];
+  expenses?: Expense[];
   onNavigate: (target: TripHealthTarget, focusToday?: boolean, openLens?: boolean, focusItemIds?: string[]) => void;
 }
 
@@ -21,14 +23,21 @@ function SignalIcon({ signal }: { signal: TripHealthSignal }) {
   return <CheckCircle2 size={16} className="text-[#111111]" aria-hidden="true" />;
 }
 
-export default function TripHealthCard({ trip, onNavigate }: Props) {
+export default function TripHealthCard({ trip, itinerary: propItinerary, expenses: propExpenses, onNavigate }: Props) {
   const { online, pendingCount, isSyncing, syncNow } = useOfflineSync();
   const { showToast } = useApp();
-  const [itinerary, setItinerary] = useState<ItineraryItem[]>([]);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [loading, setLoading] = useState(true);
+  const hasExternalData = propItinerary !== undefined && propExpenses !== undefined;
+  const [itinerary, setItinerary] = useState<ItineraryItem[]>(propItinerary || []);
+  const [expenses, setExpenses] = useState<Expense[]>(propExpenses || []);
+  const [loading, setLoading] = useState(!hasExternalData);
 
   useEffect(() => {
+    if (hasExternalData) {
+      setItinerary(propItinerary || []);
+      setExpenses(propExpenses || []);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     void Promise.all([api.getItinerary(trip.Trip_ID), api.getExpenses(trip.Trip_ID)])
@@ -47,7 +56,7 @@ export default function TripHealthCard({ trip, onNavigate }: Props) {
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [trip.Trip_ID]);
+  }, [trip.Trip_ID, hasExternalData, propItinerary, propExpenses]);
 
   const health = deriveTripHealth(trip, itinerary, expenses, { online, pendingCount, isSyncing });
 

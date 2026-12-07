@@ -27,24 +27,28 @@ const TABS = [
   { id: 'ai', number: '05', label: '旅程助手', shortLabel: '助手', emoji: '✨', description: '整理需要留意的事', icon: <Sparkles size={17} /> },
 ];
 
-// Design system: "Trip workspace tool rail" — all primary actions live after
-// trip selection, using numbered editorial cards without duplicate destinations.
+// Design system: "Trip workspace tool rail" — 5 focused core tools shared 1:1
+// across desktop pills, card desk, and mobile bottom dock (zero duplicate views).
 const WORKSPACE_TOOLS = [
-  { number: '01', eyebrow: 'OVERVIEW', emoji: '🧭', title: '概覽與預訂', shortTitle: '概覽', description: '旅程健康、航班、住宿與旅伴', tab: 'info', query: '', tone: 'ink' },
-  { number: '02', eyebrow: 'TODAY', emoji: '📍', title: '今日路線', shortTitle: '今日', description: '下一站、今日時間表與緊湊安排', tab: 'itinerary', query: 'focus=today', tone: 'paper' },
-  { number: '03', eyebrow: 'PLAN', emoji: '🗺️', title: '規劃路線', shortTitle: '路線', description: '每一天的站點、地圖與備案', tab: 'itinerary', query: '', tone: 'paper' },
-  { number: '04', eyebrow: 'SPEND', emoji: '💳', title: '記錄支出', shortTitle: '支出', description: '收據掃描、付款與多幣別分帳', tab: 'expenses', query: '', tone: 'paper' },
-  { number: '05', eyebrow: 'PACK', emoji: '🎒', title: '打包清單', shortTitle: '打包', description: '出發前的必要物品準備', tab: 'packing', query: '', tone: 'paper' },
-  { number: '06', eyebrow: 'GUIDE', emoji: '✨', title: '旅程助手', shortTitle: '助手', description: '依行程資料整理提醒與建議', tab: 'ai', query: '', tone: 'yellow' },
-  { number: '07', eyebrow: 'DEPARTURE', emoji: '🧳', title: '出發前包', shortTitle: '出發包', description: '行程、PDF 與離線同步準備', tab: 'info', query: 'panel=departure', tone: 'paper' },
+  { number: '01', eyebrow: 'OVERVIEW', emoji: '🧭', title: '概覽與預訂', shortTitle: '概覽', description: '旅程狀態、出發準備、航班與旅伴', tab: 'info', query: '', tone: 'ink' },
+  { number: '02', eyebrow: 'PLAN', emoji: '🗺️', title: '規劃路線', shortTitle: '路線', description: '今日模式、每日站點、地圖與時間表', tab: 'itinerary', query: '', tone: 'paper' },
+  { number: '03', eyebrow: 'SPEND', emoji: '💳', title: '記錄支出', shortTitle: '支出', description: '快速記帳、收據掃描與多幣別分帳', tab: 'expenses', query: '', tone: 'paper' },
+  { number: '04', eyebrow: 'PACK', emoji: '🎒', title: '打包清單', shortTitle: '打包', description: '情境範本與出發前必要物品準備', tab: 'packing', query: '', tone: 'paper' },
+  { number: '05', eyebrow: 'GUIDE', emoji: '✨', title: '旅程助手', shortTitle: '助手', description: '依行程整理行前提醒、天氣與建議', tab: 'ai', query: '', tone: 'yellow' },
 ] as const;
+
+// Backwards-compatible mapping for legacy /tool/06 (ai) and /tool/07 (departure) links
+const LEGACY_TOOL_FALLBACK: Record<string, string> = {
+  '06': '05',
+  '07': '01',
+};
 
 const MOBILE_DOCK_TOOLS = [
   { number: '01', label: '概覽', tab: 'info', icon: Plane },
-  { number: '03', label: '路線', tab: 'itinerary', icon: Map },
-  { number: '04', label: '支出', tab: 'expenses', icon: DollarSign },
-  { number: '05', label: '打包', tab: 'packing', icon: Package },
-  { number: '06', label: '助手', tab: 'ai', icon: Sparkles },
+  { number: '02', label: '路線', tab: 'itinerary', icon: Map },
+  { number: '03', label: '支出', tab: 'expenses', icon: DollarSign },
+  { number: '04', label: '打包', tab: 'packing', icon: Package },
+  { number: '05', label: '助手', tab: 'ai', icon: Sparkles },
 ] as const;
 
 export default function TripDetailPage() {
@@ -89,19 +93,21 @@ export default function TripDetailPage() {
     if (requestedTab && hasRequestedTab) setActiveTab(requestedTab);
   }, [requestedTab, hasRequestedTab]);
 
-  const selectedTool = WORKSPACE_TOOLS.find(tool => tool.number === toolNumber);
+  const normalizedToolNumber = toolNumber ? (LEGACY_TOOL_FALLBACK[toolNumber] || toolNumber) : undefined;
+  const selectedTool = WORKSPACE_TOOLS.find(tool => tool.number === normalizedToolNumber);
   const isToolDetail = Boolean(selectedTool || hasRequestedTab);
+  const expandDeparturePanel = searchParams.get('panel') === 'departure' || toolNumber === '07';
 
   useEffect(() => {
     if (selectedTool) setActiveTab(selectedTool.tab);
   }, [selectedTool]);
 
   useEffect(() => {
-    if (searchParams.get('panel') !== 'departure') return;
+    if (!expandDeparturePanel) return;
     setActiveTab('info');
     const timer = window.setTimeout(() => document.getElementById('departure-package')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 180);
     return () => window.clearTimeout(timer);
-  }, [searchParams]);
+  }, [expandDeparturePanel]);
 
   const handleSaveName = async () => {
     if (!trip || !editName.trim()) return;
@@ -298,23 +304,27 @@ export default function TripDetailPage() {
                   trip={trip}
                   onTripUpdated={fetchTrip}
                   onExportPdf={exportBooklet}
-                  onNavigate={(target, focusToday, openLens, focusItemIds) => {
+                  defaultExpandDeparture={expandDeparturePanel}
+                  onNavigate={(target, focusToday, openLens, focusItemIds, quickAdd) => {
                     const targetTool = target === 'itinerary'
-                      ? (focusToday ? '02' : '03')
+                      ? '02'
                       : target === 'expenses'
-                        ? '04'
-                        : '01';
+                        ? '03'
+                        : target === 'packing'
+                          ? '04'
+                          : '01';
                     const params = new URLSearchParams();
                     if (focusToday) params.set('focus', 'today');
                     if (openLens) params.set('lens', 'load');
                     if (focusItemIds?.length) params.set('focusItems', focusItemIds.join(','));
+                    if (quickAdd) params.set('add', quickAdd);
                     const qs = params.toString();
                     navigate(`/trip/${trip.Trip_ID}/tool/${targetTool}${qs ? `?${qs}` : ''}`);
                   }}
                 />
               )}
               {activeTab === 'itinerary' && <ItineraryTab trip={trip} focusToday={searchParams.get('focus') === 'today'} focusLens={searchParams.get('lens') === 'load'} focusItemIds={(searchParams.get('focusItems') || '').split(',').filter(Boolean)} />}
-              {activeTab === 'expenses' && <ExpensesTab trip={trip} />}
+              {activeTab === 'expenses' && <ExpensesTab trip={trip} quickAddType={searchParams.get('add') as 'flight' | 'accommodation' | 'booking' | null} />}
               {activeTab === 'packing' && <PackingListTab trip={trip} />}
               {activeTab === 'ai' && <AITab trip={trip} />}
             </Suspense>

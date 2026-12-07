@@ -3,7 +3,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
  * Design system: "Tabitime-inspired Trip Portal" — daily plans stay touch-first,
  * controls, map launchers, links, and focus states use Ink Black and Canvas Ivory.
  */
-import { Plus, Trash2, Edit2, GripVertical, Hotel, Copy, ChevronDown, ChevronRight, List, MapPin, Navigation, X as XIcon, ArrowRightCircle, CheckSquare, Square, Shuffle, ExternalLink, AlignLeft, Cloud, Sun, CloudRain, CloudSnow, CloudLightning, Wind, Calendar, MoreHorizontal } from 'lucide-react';
+import { Plus, Trash2, Edit2, GripVertical, Hotel, Copy, ChevronDown, ChevronRight, List, MapPin, Navigation, X as XIcon, ArrowRightCircle, CheckSquare, Square, Shuffle, ExternalLink, AlignLeft, Cloud, Sun, CloudRain, CloudSnow, CloudLightning, Wind, Calendar, MoreHorizontal, Upload, ArrowUpCircle, Compass } from 'lucide-react';
 import {
   DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragEndEvent,
 } from '@dnd-kit/core';
@@ -12,11 +12,12 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { api, Trip, ItineraryItem, Accommodation, DayAccommodation, Expense, ItineraryAlternative } from '../../api/supabaseApi';
-import { Button, Modal, Input, Select, Textarea, EmptyState, ConfirmDialog, Spinner } from '../../components/ui';
+import { Button, DropdownMenu, Modal, Input, Select, Textarea, EmptyState, ConfirmDialog, Spinner } from '../../components/ui';
 import { useApp } from '../../context/AppContext';
 import MapTab from './MapTab';
 import TimetableTab from './TimetableTab';
 import TransportCard from './TransportCard';
+import { MarkdownImportModal } from './components/MarkdownImportModal';
 import { NominatimPlace, searchPlacesWithNominatim } from '../../lib/nominatim';
 import { deriveDayFeasibility } from '../../lib/dayFeasibility';
 import { getDayColor } from '../../lib/dayColors';
@@ -213,6 +214,26 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
   const [copyTo, setCopyTo] = useState('2');
   const [copying, setCopying] = useState(false);
 
+  // Markdown batch import modal & Today Live Mode
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [todayMode, setTodayMode] = useState(focusToday);
+  const [checkedSpots, setCheckedSpots] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem(`visited_spots_${trip.Trip_ID}`);
+      if (saved) return new Set(JSON.parse(saved) as string[]);
+    } catch { /* ignore */ }
+    return new Set();
+  });
+
+  const toggleCheckedSpot = (itemId: string) => {
+    setCheckedSpots(prev => {
+      const next = new Set(prev);
+      if (next.has(itemId)) next.delete(itemId); else next.add(itemId);
+      try { localStorage.setItem(`visited_spots_${trip.Trip_ID}`, JSON.stringify(Array.from(next))); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
   // Weather state
   const [weatherData, setWeatherData] = useState<Record<string, { code: number; max: number; min: number }>>({});
 
@@ -251,6 +272,10 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
   useEffect(() => { fetchAll(); }, [trip.Trip_ID]);
 
   useEffect(() => {
+    if (focusToday) setTodayMode(true);
+  }, [focusToday]);
+
+  useEffect(() => {
     if ((!focusToday && !focusLens) || loading) return;
     const today = new Date();
     const todayDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
@@ -279,23 +304,20 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
     return () => window.clearTimeout(timer);
   }, [focusItemIds.join(',')]);
 
-  // Fetch weather from open-meteo.com
+  // Fetch weather from open-meteo.com only when coordinates exist and trip is within forecast window
   useEffect(() => {
     if (!trip.Start_Date || !trip.End_Date) return;
-    // Use Kyoto coordinates as default; will use first itinerary item with coords if available
-    // We use a fixed coordinate based on trip destination (items may not be loaded yet)
-    // We'll refetch when items are loaded
+    const firstWithCoords = items.find(i => i.Lat && i.Lng && !isNaN(parseFloat(String(i.Lat))) && !isNaN(parseFloat(String(i.Lng))));
+    if (!firstWithCoords || !firstWithCoords.Lat || !firstWithCoords.Lng) return;
+
+    const startMs = parseLocalDate(trip.Start_Date).getTime();
+    const daysUntilStart = Math.ceil((startMs - Date.now()) / 86400000);
+    if (daysUntilStart > 16) return;
+
     const fetchWeather = async () => {
       try {
-        // Try to get coordinates from the first itinerary item with valid lat/lng
-        // Fallback to Kyoto (35.0116, 135.7681)
-        let lat = 35.0116;
-        let lng = 135.7681;
-        const firstWithCoords = items.find(i => i.Lat && i.Lng && !isNaN(parseFloat(String(i.Lat))));
-        if (firstWithCoords && firstWithCoords.Lat && firstWithCoords.Lng) {
-          lat = parseFloat(String(firstWithCoords.Lat));
-          lng = parseFloat(String(firstWithCoords.Lng));
-        }
+        const lat = parseFloat(String(firstWithCoords.Lat));
+        const lng = parseFloat(String(firstWithCoords.Lng));
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&daily=weathercode,temperature_2m_max,temperature_2m_min&timezone=auto&start_date=${trip.Start_Date.slice(0, 10)}&end_date=${trip.End_Date.slice(0, 10)}`;
         const res = await fetch(url);
         if (!res.ok) return;
@@ -621,6 +643,49 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
     });
   };
 
+  const promoteAlternative = async (alt: ItineraryAlternative, day: number, date: string) => {
+    try {
+      const dayItems = items.filter(i => Number(i.Day_Number) === day);
+      const nextSort = dayItems.reduce((max, i) => Math.max(max, Number(i.Sort_Order) || 0), 0) + 1;
+      await api.createItineraryItem({
+        Trip_ID: trip.Trip_ID,
+        Day_Number: day,
+        Date: date,
+        Time: alt.Time || '',
+        Activity_Name: alt.Activity_Name || alt.Activity || '',
+        Activity: alt.Activity_Name ? (alt.Activity || '') : '',
+        Note: alt.Note || '',
+        Sort_Order: nextSort,
+        Lat: alt.Lat,
+        Lng: alt.Lng,
+      });
+      await api.deleteAlternative(alt.Alt_ID);
+      showToast(`已將「${alt.Activity_Name || alt.Activity}」加入第 ${day} 天正式行程`);
+      await fetchAll(true);
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : '加入正式行程失敗', 'error');
+    }
+  };
+
+  const jumpToDay = (day: number) => {
+    setSelectedDay(day);
+    setCollapsedDays(prev => {
+      if (!prev.has(day)) return prev;
+      const next = new Set(prev);
+      next.delete(day);
+      return next;
+    });
+    window.setTimeout(() => {
+      document.getElementById(`trip-day-${day}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'start' });
+    }, 30);
+  };
+
+  const allCollapsed = tripDays.length > 0 && collapsedDays.size >= tripDays.length;
+  const toggleAllDays = () => {
+    if (allCollapsed) setCollapsedDays(new Set());
+    else setCollapsedDays(new Set(tripDays.map(d => d.day)));
+  };
+
   if (loading) return <div className="flex justify-center py-16"><Spinner size="lg" /></div>;
 
   const dayOptions = tripDays.map(d => ({ value: String(d.day), label: `第 ${d.day} 天 (${d.date})` }));
@@ -632,6 +697,19 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
     })),
     ...(accommodationExpenses.length === 0 ? accommodations.map(a => ({ value: a.Accommodation_ID, label: a.Name })) : []),
   ];
+
+  const todayIso = (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
+  const actualTodayDay = tripDays.find(d => d.date === todayIso) || null;
+  const activeTodayDay = actualTodayDay || tripDays.find(d => d.day === selectedDay) || tripDays[0] || null;
+  const todayDayItems = activeTodayDay
+    ? items
+      .filter(i => Number(i.Day_Number) === activeTodayDay.day)
+      .sort((a, b) => Number(a.Sort_Order) - Number(b.Sort_Order))
+    : [];
+  const nextUpItem = todayDayItems.find(i => !checkedSpots.has(i.Itinerary_ID)) || todayDayItems[0] || null;
 
   return (
     <div>
@@ -654,7 +732,12 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
       {/* Timetable sub-tab */}
       {activeSubTab === 'timetable' && (
         <div className="h-[calc(100vh-200px)] min-h-[500px]">
-          <TimetableTab trip={trip} items={items} tripDays={tripDays} />
+          <TimetableTab
+            trip={trip}
+            items={items}
+            tripDays={tripDays}
+            onSelectItem={(item) => openItemModal(Number(item.Day_Number), item)}
+          />
         </div>
       )}
 
@@ -686,66 +769,151 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
       {/* List sub-tab */}
       {activeSubTab === 'list' && (
         <div className="px-5 pb-5">
-          <div className="flex items-center justify-between mb-4 gap-2 flex-wrap">
-            <div><h3 className="font-semibold text-slate-900">每日行程</h3><p className="mt-0.5 text-xs text-slate-500">選擇一天，再安排下一站</p></div>
-            <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
+            <div>
+              <h3 className="font-semibold text-slate-900">{todayMode ? '📍 今日作戰模式' : '每日行程'}</h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {todayMode
+                  ? (actualTodayDay ? `今天是第 ${actualTodayDay.day} 天（${actualTodayDay.date}），專注下一站` : '尚未出發，以下為單日旅途即時視圖預覽')
+                  : '選擇一天，再安排下一站'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setTodayMode(prev => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                  todayMode
+                    ? 'border-[#111111] bg-[#111111] text-[#ffc91a]'
+                    : 'border-[#e3ddcf] bg-white text-slate-700 hover:bg-[#faf8f2] hover:text-[#111111]'
+                }`}
+              >
+                <Compass size={13} /> {todayMode ? '切回全部天數' : '今日模式'}
+              </button>
               {selectMode && selectedItems.size > 0 && (
                 <Button size="sm" variant="primary" onClick={() => setShowMoveModal(true)}>
                   <ArrowRightCircle size={14} /> 移動 ({selectedItems.size})
                 </Button>
               )}
-              <details className="relative">
-                <summary className="list-none inline-flex cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white p-2 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"><MoreHorizontal size={16} /><span className="sr-only">更多行程工具</span></summary>
-                <div className="absolute right-0 top-[calc(100%+0.5rem)] z-20 min-w-36 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
-                  <button onClick={toggleSelectMode} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Shuffle size={14} /> {selectMode ? '結束選取' : '跨日移動'}</button>
-                  <button onClick={() => setShowCopyModal(true)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Copy size={14} /> 複製行程</button>
-                  <button onClick={() => {
-                // Generate .ics calendar export
-                const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TripWebApp//TW//EN', 'CALSCALE:GREGORIAN'];
-                tripDays.forEach(({ day, date }) => {
-                  const dayItems = items.filter(i => Number(i.Day_Number) === day).sort((a, b) => Number(a.Sort_Order) - Number(b.Sort_Order));
-                  dayItems.forEach(item => {
-                    const name = item.Activity_Name || item.Activity || '';
-                    const dateClean = date.replace(/-/g, '');
-                    let dtStart = dateClean;
-                    let dtEnd = dateClean;
-                    if (item.Time) {
-                      const parts = item.Time.split(':');
-                      const hh = (parts[0] || '00').padStart(2, '0');
-                      const mm = (parts[1] || '00').padStart(2, '0');
-                      dtStart = `${dateClean}T${hh}${mm}00`;
-                      // 1 hour default duration
-                      const endH = String(Math.min(parseInt(hh) + 1, 23)).padStart(2, '0');
-                      dtEnd = `${dateClean}T${endH}${mm}00`;
-                    }
-                    lines.push('BEGIN:VEVENT');
-                    lines.push(`DTSTART:${dtStart}`);
-                    lines.push(`DTEND:${dtEnd}`);
-                    lines.push(`SUMMARY:${name}`);
-                    if (item.Note) lines.push(`DESCRIPTION:${item.Note.replace(/\n/g, '\\n')}`);
-                    lines.push(`UID:${item.Itinerary_ID}@tripwebapp`);
-                    lines.push('END:VEVENT');
-                  });
-                });
-                lines.push('END:VCALENDAR');
-                const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `${trip.Trip_Name || 'trip'}.ics`;
-                a.click();
-                URL.revokeObjectURL(url);
-                showToast('行程已匯出為 .ics 檔案');
-                  }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Calendar size={14} /> 匯出日曆</button>
-                </div>
-              </details>
+              <DropdownMenu
+                trigger={<MoreHorizontal size={16} />}
+                triggerAriaLabel="更多行程工具"
+                triggerClassName="inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#e3ddcf] bg-white p-2 text-slate-500 transition-colors hover:bg-[#faf8f2] hover:text-[#111111]"
+                menuClassName="min-w-44"
+              >
+                {(close) => (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => { close(); setShowImportModal(true); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-[#f5f2e8]"
+                    >
+                      <Upload size={14} className="text-[#9a7100]" /> 匯入 Markdown 行程
+                    </button>
+                    {!todayMode && tripDays.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => { close(); toggleAllDays(); }}
+                        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-[#f5f2e8]"
+                      >
+                        {allCollapsed ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        {allCollapsed ? '全部展開天數' : '全部收合天數'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => { close(); toggleSelectMode(); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-[#f5f2e8]"
+                    >
+                      <Shuffle size={14} /> {selectMode ? '結束選取' : '跨日移動'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { close(); setShowCopyModal(true); }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-[#f5f2e8]"
+                    >
+                      <Copy size={14} /> 複製行程
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        close();
+                        const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TripWebApp//TW//EN', 'CALSCALE:GREGORIAN'];
+                        tripDays.forEach(({ day, date }) => {
+                          const dayItems = items.filter(i => Number(i.Day_Number) === day).sort((a, b) => Number(a.Sort_Order) - Number(b.Sort_Order));
+                          dayItems.forEach(item => {
+                            const name = item.Activity_Name || item.Activity || '';
+                            const dateClean = date.replace(/-/g, '');
+                            let dtStart = dateClean;
+                            let dtEnd = dateClean;
+                            if (item.Time) {
+                              const parts = item.Time.split(':');
+                              const hh = (parts[0] || '00').padStart(2, '0');
+                              const mm = (parts[1] || '00').padStart(2, '0');
+                              dtStart = `${dateClean}T${hh}${mm}00`;
+                              const endH = String(Math.min(parseInt(hh) + 1, 23)).padStart(2, '0');
+                              dtEnd = `${dateClean}T${endH}${mm}00`;
+                            }
+                            lines.push('BEGIN:VEVENT');
+                            lines.push(`DTSTART:${dtStart}`);
+                            lines.push(`DTEND:${dtEnd}`);
+                            lines.push(`SUMMARY:${name}`);
+                            if (item.Note) lines.push(`DESCRIPTION:${item.Note.replace(/\n/g, '\\n')}`);
+                            lines.push(`UID:${item.Itinerary_ID}@tripwebapp`);
+                            lines.push('END:VEVENT');
+                          });
+                        });
+                        lines.push('END:VCALENDAR');
+                        const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `${trip.Trip_Name || 'trip'}.ics`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        showToast('行程已匯出為 .ics 檔案');
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-[#f5f2e8]"
+                    >
+                      <Calendar size={14} /> 匯出日曆 (.ics)
+                    </button>
+                  </>
+                )}
+              </DropdownMenu>
               <Button size="sm" onClick={() => openItemModal(selectedDay)}>
                 <Plus size={14} /> 📍 加一站
               </Button>
             </div>
           </div>
 
-          {selectMode && (
+          {/* Sticky Day Quick-Jump Pills */}
+          {tripDays.length > 1 && (
+            <div className="mb-3 flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
+              {tripDays.map(({ day, date }) => {
+                const isSelected = todayMode ? activeTodayDay?.day === day : selectedDay === day;
+                const count = items.filter(i => Number(i.Day_Number) === day).length;
+                const isToday = date === todayIso;
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => todayMode ? setSelectedDay(day) : jumpToDay(day)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors ${
+                      isSelected
+                        ? 'bg-[#111111] text-[#ffc91a]'
+                        : 'border border-[#e3ddcf] bg-[#faf8f2] text-slate-600 hover:bg-white hover:text-[#111111]'
+                    }`}
+                  >
+                    <span>Day {day}</span>
+                    {isToday && <span className="rounded-full bg-[#ffc91a] px-1.5 py-0.2 text-[10px] text-[#111111]">今天</span>}
+                    <span className={`text-[10px] ${isSelected ? 'text-[#f5f2e8]/75' : 'text-slate-400'}`}>({count})</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {selectMode && !todayMode && (
             <div className="mb-3 p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-700 flex items-center gap-2">
               <CheckSquare size={14} />
               長按或點擊左側方框選取行程，選取後點擊「移動」按鈕移到其他日
@@ -754,6 +922,89 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
 
           {tripDays.length === 0 ? (
             <EmptyState title="無法計算行程天數" description="請確認行程的出發和結束日期已正確設定" />
+          ) : todayMode && activeTodayDay ? (
+            /* ── Focused Today Live Mode ── */
+            <div className="space-y-4">
+              {nextUpItem && (
+                <div className="portal-pass relative overflow-hidden rounded-2xl p-5 text-white">
+                  <div className="absolute inset-0 route-grid opacity-35" />
+                  <div className="relative">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="portal-eyebrow text-[#ffc91a]">NEXT UP · DAY {activeTodayDay.day}</span>
+                      {nextUpItem.Time && <span className="rounded-full bg-white/15 px-2.5 py-0.5 font-mono text-xs font-bold">{formatTimeDisplay(nextUpItem.Time)}</span>}
+                    </div>
+                    <h4 className="mt-2 text-lg sm:text-xl font-extrabold">{nextUpItem.Activity_Name || nextUpItem.Activity}</h4>
+                    {nextUpItem.Activity_Name && nextUpItem.Activity && (
+                      <p className="mt-1 text-xs text-[#f5f2e8]/80">{nextUpItem.Activity}</p>
+                    )}
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openGoogleMaps(nextUpItem.Activity_Name || nextUpItem.Activity || '', nextUpItem.Lat, nextUpItem.Lng)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#ffc91a] px-3.5 py-2 text-xs font-bold text-[#111111] hover:bg-[#f1b900]"
+                      >
+                        <Navigation size={14} /> 開啟 Google Maps 導航
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleCheckedSpot(nextUpItem.Itinerary_ID)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20"
+                      >
+                        <CheckSquare size={14} /> {checkedSpots.has(nextUpItem.Itinerary_ID) ? '取消已到達' : '標記已到達'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-2xl border border-[#e3ddcf] bg-white overflow-hidden">
+                <div className="flex items-center justify-between bg-[#faf8f2] px-4 py-3 border-b border-[#e3ddcf]">
+                  <span className="text-sm font-bold text-[#111111]">
+                    第 {activeTodayDay.day} 天（{activeTodayDay.date} {getDayOfWeek(activeTodayDay.date)}）
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    已完成 {todayDayItems.filter(i => checkedSpots.has(i.Itinerary_ID)).length} / {todayDayItems.length} 站
+                  </span>
+                </div>
+                {todayDayItems.length === 0 ? (
+                  <p className="py-10 text-center text-xs text-slate-400">這一天尚未安排行程</p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {todayDayItems.map(item => {
+                      const done = checkedSpots.has(item.Itinerary_ID);
+                      return (
+                        <div key={item.Itinerary_ID} className={`flex items-start gap-3 px-4 py-3 transition-colors ${done ? 'bg-slate-50/70' : 'hover:bg-[#faf8f2]'}`}>
+                          <button
+                            type="button"
+                            onClick={() => toggleCheckedSpot(item.Itinerary_ID)}
+                            className="mt-0.5 flex-shrink-0 text-[#111111]"
+                            aria-label={done ? '取消已到達' : '標記已到達'}
+                          >
+                            {done ? <CheckSquare size={18} /> : <Square size={18} className="text-[#c9c1af]" />}
+                          </button>
+                          {item.Time && <span className="mt-0.5 w-12 flex-shrink-0 font-mono text-xs text-slate-500">{formatTimeDisplay(item.Time)}</span>}
+                          <div className="min-w-0 flex-1">
+                            <p className={`text-sm font-semibold ${done ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                              {item.Activity_Name || item.Activity}
+                            </p>
+                            {item.Activity_Name && item.Activity && (
+                              <p className="mt-0.5 text-xs text-slate-500">{item.Activity}</p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openGoogleMaps(item.Activity_Name || item.Activity || '', item.Lat, item.Lng)}
+                            className="shrink-0 rounded-lg border border-[#e3ddcf] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#111111] hover:bg-[#f5f2e8]"
+                          >
+                            導航
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
           ) : (
             <div>
               {tripDays.length > 1 && <p className="mb-2 px-1 text-[11px] font-medium text-[#9a7100] sm:hidden">← 左右滑動切換日期 →</p>}
@@ -952,6 +1203,15 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
                                       )}
                                     </div>
                                     <div className="flex gap-1 flex-shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => void promoteAlternative(alt, day, date)}
+                                        title="加入當日正式行程"
+                                        aria-label={`將 ${alt.Activity_Name || alt.Activity} 加入正式行程`}
+                                        className="rounded-lg p-1.5 text-amber-700 transition-colors hover:bg-amber-100 hover:text-[#111111]"
+                                      >
+                                        <ArrowUpCircle size={14} />
+                                      </button>
                                       <button onClick={() => openAltModal(day, alt)}
                                         className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-[#f5f2e8] hover:text-[#111111]">
                                         <Edit2 size={13} />
@@ -1185,6 +1445,17 @@ export default function ItineraryTab({ trip, focusToday = false, focusLens = fal
           {/* Delete alternative confirm */}
           <ConfirmDialog open={!!deleteAlt} onClose={() => setDeleteAlt(null)} onConfirm={handleDeleteAlt}
             title="刪除替代行程" message={`確定要刪除「${deleteAlt?.Activity_Name || deleteAlt?.Activity}」嗎？`} loading={deletingAlt} />
+
+          {/* Markdown batch import modal */}
+          <MarkdownImportModal
+            open={showImportModal}
+            onClose={() => setShowImportModal(false)}
+            trip={trip}
+            tripDays={tripDays}
+            existingItems={items}
+            existingAlternatives={alternatives}
+            onImported={async () => { await fetchAll(true); }}
+          />
         </div>
       )}
     </div>

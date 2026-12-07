@@ -3,9 +3,9 @@
  * gives one next action before calm, editorial reference sections.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Plane, Hotel, Ticket, Clock, MapPin, Users, ArrowRight, Pencil, Check, X } from 'lucide-react';
-import { api, Trip, Expense, TripMember } from '../../api/supabaseApi';
-import { EmptyState, Spinner, Badge } from '../../components/ui';
+import { Plane, Hotel, Ticket, MapPin, Users, Pencil, Check, X, Copy, Plus, Share2 } from 'lucide-react';
+import { api, Trip, Expense, TripMember, ItineraryItem } from '../../api/supabaseApi';
+import { EmptyState, Spinner, Badge, Button } from '../../components/ui';
 import { useApp } from '../../context/AppContext';
 import TripHealthCard from '../../components/TripHealthCard';
 import DeparturePackageCard from '../../components/DeparturePackageCard';
@@ -28,14 +28,22 @@ function isAccommodationExpense(exp: Expense): boolean {
 
 interface Props {
   trip: Trip;
-  onNavigate: (target: 'info' | 'itinerary' | 'expenses', focusToday?: boolean, openLens?: boolean, focusItemIds?: string[]) => void;
+  defaultExpandDeparture?: boolean;
+  onNavigate: (
+    target: 'info' | 'itinerary' | 'expenses' | 'packing',
+    focusToday?: boolean,
+    openLens?: boolean,
+    focusItemIds?: string[],
+    quickAdd?: 'flight' | 'accommodation' | 'booking',
+  ) => void;
   onExportPdf: () => Promise<boolean>;
   onTripUpdated?: () => Promise<void>;
 }
 
-export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }: Props) {
+export default function InfoTab({ trip, defaultExpandDeparture = false, onNavigate, onExportPdf, onTripUpdated }: Props) {
   const { showToast } = useApp();
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [itinerary, setItinerary] = useState<ItineraryItem[]>([]);
   const [tripMembers, setTripMembers] = useState<TripMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [travelerNames, setTravelerNames] = useState<string[]>([]);
@@ -43,6 +51,8 @@ export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }
   const [editingTraveler, setEditingTraveler] = useState<string | null>(null);
   const [editingTravelerName, setEditingTravelerName] = useState('');
   const [savingTravelers, setSavingTravelers] = useState(false);
+  const [shareCreds, setShareCreds] = useState<{ shareCode: string; sharePassword: string } | null>(null);
+  const [generatingShare, setGeneratingShare] = useState(false);
   const isOwner = trip.Is_Owner !== false;
   const savedTravelerKey = (trip.Traveler_Names || []).join('|');
   const uniqueTravelerNames = (names: string[]) => {
@@ -58,11 +68,42 @@ export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }
   const fetchAll = async () => {
     setLoading(true);
     try {
-      const [exp, members] = await Promise.all([api.getExpenses(trip.Trip_ID), api.getTripMembers(trip.Trip_ID)]);
+      const [exp, members, iti] = await Promise.all([
+        api.getExpenses(trip.Trip_ID),
+        api.getTripMembers(trip.Trip_ID),
+        api.getItinerary(trip.Trip_ID),
+      ]);
       setExpenses((exp as any).data || []);
       setTripMembers((members as any).data || []);
+      setItinerary((iti as any).data || []);
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
+  };
+
+  const handleGenerateShare = async () => {
+    setGeneratingShare(true);
+    try {
+      const res = await api.generateShareCode(trip.Trip_ID);
+      if (res.success && res.data) {
+        setShareCreds(res.data);
+        showToast('已產生新的分享碼與密碼');
+      } else {
+        showToast((!res.success && res.error) || '產生分享碼失敗', 'error');
+      }
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : '產生分享碼失敗', 'error');
+    } finally {
+      setGeneratingShare(false);
+    }
+  };
+
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`已複製${label}`);
+    } catch {
+      showToast('複製失敗，請手動選取', 'error');
+    }
   };
 
   useEffect(() => { fetchAll(); }, [trip.Trip_ID]);
@@ -193,22 +234,52 @@ export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }
   const totalExpenses = expenses.reduce((sum, e) => sum + (Number(e.Base_Amount) || 0), 0);
   return (
     <div className="p-4 sm:p-6 space-y-6">
-      <TripHealthCard trip={trip} onNavigate={onNavigate} />
-      <DeparturePackageCard trip={trip} onNavigate={onNavigate} onExportPdf={onExportPdf} />
+      <TripHealthCard trip={trip} itinerary={itinerary} expenses={expenses} onNavigate={onNavigate} />
+      <DeparturePackageCard trip={trip} defaultExpanded={defaultExpandDeparture} onNavigate={onNavigate} onExportPdf={onExportPdf} />
 
       <section className="grid grid-cols-3 divide-x divide-[#ece7da] overflow-hidden rounded-2xl border border-[#e3ddcf] bg-white shadow-[0_12px_28px_rgba(17,17,17,0.06)]">
         <div className="px-4 py-3"><p className="text-lg font-bold text-slate-950">{normalizedTravelerNames.length}</p><p className="text-xs text-slate-500">👥 旅伴</p></div>
         <div className="px-4 py-3"><p className="text-lg font-bold text-slate-950">{bookingExpenses.length}</p><p className="text-xs text-slate-500">🎟️ 預訂</p></div>
-        <button type="button" onClick={() => onNavigate('expenses')} className="px-4 py-3 text-left transition-colors hover:bg-[#fff8df] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2563eb]"><p className="text-lg font-bold text-slate-950">{trip.Base_Currency} {totalExpenses.toLocaleString(undefined, { maximumFractionDigits: 0 })}</p><p className="text-xs text-[#9a7100]">💳 總支出</p></button>
+        <button type="button" onClick={() => onNavigate('expenses')} className="px-4 py-3 text-left transition-colors hover:bg-[#fff8df] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#111111]"><p className="text-lg font-bold text-slate-950">{trip.Base_Currency} {totalExpenses.toLocaleString(undefined, { maximumFractionDigits: 0 })}</p><p className="text-xs text-[#9a7100]">💳 總支出</p></button>
       </section>
 
       {/* ── 行程成員（第一個區塊） ── */}
       <section>
-        <div className="flex items-center gap-2 mb-3">
-          <Users size={18} className="text-[#9a7100]" />
-          <h3 className="font-bold text-slate-950">一起出發的人</h3>
-          <span className="text-xs text-slate-400">({normalizedTravelerNames.length})</span>
+        <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Users size={18} className="text-[#9a7100]" />
+            <h3 className="font-bold text-slate-950">一起出發的人</h3>
+            <span className="text-xs text-slate-400">({normalizedTravelerNames.length})</span>
+          </div>
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => void handleGenerateShare()}
+              disabled={generatingShare}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e3ddcf] bg-[#faf8f2] px-3 py-1.5 text-xs font-bold text-[#111111] transition-colors hover:bg-[#f5f2e8] disabled:opacity-50"
+            >
+              <Share2 size={13} className="text-[#9a7100]" />
+              {generatingShare ? '產生中…' : '邀請協作者（產生分享碼）'}
+            </button>
+          )}
         </div>
+        {shareCreds && (
+          <div className="mb-3 rounded-xl border border-[#f3cf59] bg-[#fff8df] p-3.5 text-xs text-[#4d3900]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="font-bold text-[#111111]">行程協作分享憑證（密碼僅顯示一次）</p>
+                <p>分享碼：<span className="font-mono font-bold text-[#111111]">{shareCreds.shareCode}</span> · 密碼：<span className="font-mono font-bold text-[#111111]">{shareCreds.sharePassword}</span></p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void copyText(`行程「${trip.Trip_Name}」協作加入資訊\n分享碼：${shareCreds.shareCode}\n密碼：${shareCreds.sharePassword}`, '分享碼與密碼')}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#111111] px-2.5 py-1.5 font-bold text-[#ffc91a] hover:bg-[#252525]"
+              >
+                <Copy size={12} /> 複製給旅伴
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           {normalizedTravelerNames.map((name, index) => (
             <div key={`${name}-${index}`} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
@@ -257,17 +328,31 @@ export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }
 
       {/* ── 航班資訊（從支出讀取） ── */}
       <section id="departure-package-flights">
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <Plane size={18} className="text-[#9a7100]" />
             <h3 className="font-semibold text-slate-900">航班資訊</h3>
             <span className="text-xs text-slate-400">({flightExpenses.length})</span>
           </div>
-          <p className="text-xs text-slate-400">資料來自「支出」→「機票」分類</p>
+          <button
+            type="button"
+            onClick={() => onNavigate('expenses', false, false, undefined, 'flight')}
+            className="inline-flex items-center gap-1 text-xs font-bold text-[#8a6500] hover:text-[#111111]"
+          >
+            <Plus size={13} /> 新增機票
+          </button>
         </div>
         {flightExpenses.length === 0 ? (
-          <EmptyState icon={<Plane size={32} />} title="尚無航班記錄"
-            description="請在「支出」頁面新增「機票」類別的支出，並填寫航班詳細資訊" />
+          <EmptyState
+            icon={<Plane size={32} />}
+            title="尚無航班記錄"
+            description="在「支出」新增「機票」分類並填寫航段，航班資訊會自動同步顯示於此"
+            action={
+              <Button size="sm" onClick={() => onNavigate('expenses', false, false, undefined, 'flight')}>
+                <Plus size={14} /> 前往新增機票
+              </Button>
+            }
+          />
         ) : (
           <div className="space-y-3">
             {flightExpenses.map(exp => {
@@ -283,16 +368,33 @@ export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }
                     {exp.Airline && (
                       <span className="text-sm font-semibold text-slate-700">{exp.Airline}</span>
                     )}
-                      <span className="text-base font-bold tracking-wide text-[#8a6500]">
+                    <span className="text-base font-bold tracking-wide text-[#8a6500]">
                       {exp.Flight_No || '—'}
                     </span>
                     {statusLabel && <Badge color={statusColor}>{statusLabel}</Badge>}
                     {exp.Note && <span className="text-xs text-slate-400 italic ml-auto">— {exp.Note}</span>}
                   </div>
 
-                  {/* Flight segments table: Direction | Route | Date | Time | Duration | Flight No */}
-                  <div className="overflow-x-auto rounded-lg border border-[#e5dfd1] bg-white/70">
-                    <table className="min-w-[720px] w-full text-left text-sm">
+                  {/* Mobile card layout for flight segments (avoids horizontal scroll) */}
+                  <div className="space-y-2 sm:hidden">
+                    {(exp.Flight_Segments || []).map((segment, segmentIndex) => (
+                      <div key={`${exp.Expense_ID}-mseg-${segmentIndex}`} className="rounded-lg border border-[#e5dfd1] bg-white p-3 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#111111]">{segment.direction || (segmentIndex === 0 ? '去程' : '轉機')} · {segment.route || '—'}</span>
+                          <span className="font-mono font-bold text-[#8a6500]">{segment.flightNo || '—'}</span>
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between text-slate-600">
+                          <span>{segment.date ? formatDateOnly(segment.date) : '—'}{segment.arrivalDate && segment.arrivalDate !== segment.date ? ` → ${formatDateOnly(segment.arrivalDate)}` : ''}</span>
+                          <span className="font-mono">{segment.departureTime ? formatTime(segment.departureTime) : '—'} → {segment.arrivalTime ? formatTime(segment.arrivalTime) : '—'}</span>
+                        </div>
+                        {segment.duration && <p className="mt-1 text-[11px] text-slate-400">飛行時間：{segment.duration}</p>}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Desktop flight segments table */}
+                  <div className="hidden sm:block overflow-x-auto rounded-lg border border-[#e5dfd1] bg-white/70">
+                    <table className="min-w-[640px] w-full text-left text-sm">
                       <thead className="border-b border-[#e5dfd1] bg-[#fbfaf5] text-xs uppercase tracking-wide text-slate-400">
                         <tr><th className="px-3 py-2">方向</th><th className="px-3 py-2">航線</th><th className="px-3 py-2">日期</th><th className="px-3 py-2">時間</th><th className="px-3 py-2">飛行小時</th><th className="px-3 py-2">航班編號</th></tr>
                       </thead>
@@ -312,7 +414,7 @@ export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }
                   </div>
 
                   {/* Footer: Amount + payer */}
-                  <div className="flex items-center gap-2 text-xs text-slate-500 pt-2 border-t border-slate-100 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs text-slate-500 pt-2 mt-2 border-t border-[#e5dfd1]/70 flex-wrap">
                     <span className="font-semibold text-slate-700">
                       {exp.Currency} {Number(exp.Original_Amount).toLocaleString()}
                     </span>
@@ -337,17 +439,31 @@ export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }
 
       {/* ── 住宿資訊（從支出讀取） ── */}
       <section id="departure-package-accommodations">
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <Hotel size={18} className="text-[#9a7100]" />
             <h3 className="font-semibold text-slate-900">住宿資訊</h3>
             <span className="text-xs text-slate-400">({accommodationExpenses.length})</span>
           </div>
-          <p className="text-xs text-slate-400">資料來自「支出」→「住宿」分類</p>
+          <button
+            type="button"
+            onClick={() => onNavigate('expenses', false, false, undefined, 'accommodation')}
+            className="inline-flex items-center gap-1 text-xs font-bold text-[#8a6500] hover:text-[#111111]"
+          >
+            <Plus size={13} /> 新增住宿
+          </button>
         </div>
         {accommodationExpenses.length === 0 ? (
-          <EmptyState icon={<Hotel size={32} />} title="尚無住宿記錄"
-            description="請在「支出」頁面新增「住宿」類別的支出，並填寫住宿詳細資訊" />
+          <EmptyState
+            icon={<Hotel size={32} />}
+            title="尚無住宿記錄"
+            description="在「支出」新增「住宿」分類並填寫飯店與入住日期，會自動彙整於此"
+            action={
+              <Button size="sm" onClick={() => onNavigate('expenses', false, false, undefined, 'accommodation')}>
+                <Plus size={14} /> 前往新增住宿
+              </Button>
+            }
+          />
         ) : (
           <div className="space-y-2">
             {accommodationExpenses.map(exp => (
@@ -360,9 +476,18 @@ export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }
                     )}
                   </p>
                   {exp.Accommodation_Address && (
-                    <p className="text-sm text-slate-500 flex items-center gap-1 mb-1">
-                      <MapPin size={12} />{exp.Accommodation_Address}
-                    </p>
+                    <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                      <p className="text-sm text-slate-500 flex items-center gap-1">
+                        <MapPin size={12} className="flex-shrink-0" />{exp.Accommodation_Address}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void copyText(exp.Accommodation_Address!, '住宿地址')}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#d8ceb9] bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:border-[#111111] hover:text-[#111111]"
+                      >
+                        <Copy size={11} /> 複製地址
+                      </button>
+                    </div>
                   )}
                   <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
                     {exp.Check_In_Date && <span>入住：{formatDateOnly(exp.Check_In_Date)}</span>}
@@ -387,17 +512,31 @@ export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }
 
       {/* ── 預訂資訊（從支出中標記為「預訂」的項目） ── */}
       <section>
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <Ticket size={18} className="text-[#9a7100]" />
             <h3 className="font-semibold text-slate-900">預訂資訊</h3>
             <span className="text-xs text-slate-400">({bookingExpenses.length})</span>
           </div>
-          <p className="text-xs text-slate-400">在支出中開啟「顯示於預訂資訊」</p>
+          <button
+            type="button"
+            onClick={() => onNavigate('expenses', false, false, undefined, 'booking')}
+            className="inline-flex items-center gap-1 text-xs font-bold text-[#8a6500] hover:text-[#111111]"
+          >
+            <Plus size={13} /> 新增預訂
+          </button>
         </div>
         {bookingExpenses.length === 0 ? (
-          <EmptyState icon={<Ticket size={32} />} title="尚無預訂"
-            description="在新增/編輯支出時，開啟「顯示於預訂資訊」開關，即可在此顯示" />
+          <EmptyState
+            icon={<Ticket size={32} />}
+            title="尚無預訂"
+            description="在新增支出時開啟「顯示於預訂資訊」開關，門票、租車或餐廳訂位即可集中顯示"
+            action={
+              <Button size="sm" variant="outline" onClick={() => onNavigate('expenses', false, false, undefined, 'booking')}>
+                <Plus size={14} /> 前往新增預訂
+              </Button>
+            }
+          />
         ) : (
           <div className="space-y-2">
             {bookingExpenses.map(exp => (
@@ -405,7 +544,7 @@ export default function InfoTab({ trip, onNavigate, onExportPdf, onTripUpdated }
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1">
                     <span className="font-semibold text-slate-900">
-                      {exp.Note || exp.Sub_Category || exp.Main_Category}
+                      {exp.Note || exp.Sub_Category || exp.Note || exp.Main_Category}
                     </span>
                     <Badge color="blue">{exp.Main_Category}{exp.Sub_Category ? ` / ${exp.Sub_Category}` : ''}</Badge>
                   </div>

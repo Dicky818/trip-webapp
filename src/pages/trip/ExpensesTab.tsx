@@ -22,9 +22,12 @@ import { SUPPORTED_CURRENCIES as CURRENCIES } from '../../lib/currency';
 import { prepareReceiptImage } from '../../lib/receiptImage';
 import { SortableExpenseItem } from './components/SortableExpenseItem';
 
-interface Props { trip: Trip; }
+interface Props {
+  trip: Trip;
+  quickAddType?: 'flight' | 'accommodation' | 'booking' | null;
+}
 
-export default function ExpensesTab({ trip }: Props) {
+export default function ExpensesTab({ trip, quickAddType = null }: Props) {
   const { showToast, categories, fetchCategories } = useApp();
   const { user: currentUser } = useAuth();
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -32,7 +35,8 @@ export default function ExpensesTab({ trip }: Props) {
   const [settlement, setSettlement] = useState<Settlement | null>(null);
   const [loading, setLoading] = useState(true);
   const [settlementLoading, setSettlementLoading] = useState(false);
-  const [activeSubTab, setActiveSubTab] = useState<'list' | 'breakdown' | 'settlement' | 'members'>('list');
+  const [activeSubTab, setActiveSubTab] = useState<'list' | 'breakdown' | 'settlement'>('list');
+  const handledQuickAddRef = useRef<string | null>(null);
 
   // Expense modal
   const [showExpenseModal, setShowExpenseModal] = useState(false);
@@ -402,6 +406,34 @@ export default function ExpensesTab({ trip }: Props) {
     setShowExpenseModal(true);
   };
 
+  useEffect(() => {
+    if (!quickAddType || loading || categories.length === 0) return;
+    if (handledQuickAddRef.current === `${trip.Trip_ID}:${quickAddType}`) return;
+    handledQuickAddRef.current = `${trip.Trip_ID}:${quickAddType}`;
+
+    let targetMain = mainCategories[0] || '';
+    let targetSub = '';
+    let isBooking = false;
+
+    if (quickAddType === 'flight') {
+      const match = activeCategories.find(c => /機票|航班|flight/i.test(`${c.Main_Category} ${c.Sub_Category}`));
+      if (match) { targetMain = match.Main_Category; targetSub = match.Sub_Category; }
+    } else if (quickAddType === 'accommodation') {
+      const match = activeCategories.find(c => /住宿|酒店|民宿|hotel|airbnb/i.test(`${c.Main_Category} ${c.Sub_Category}`));
+      if (match) { targetMain = match.Main_Category; targetSub = match.Sub_Category; }
+    } else if (quickAddType === 'booking') {
+      isBooking = true;
+    }
+
+    openExpenseModal();
+    setExpenseForm(prev => ({
+      ...prev,
+      Main_Category: targetMain,
+      Sub_Category: targetSub,
+      Is_Booking: isBooking,
+    }));
+  }, [quickAddType, loading, categories.length, trip.Trip_ID]);
+
   const updateFlightSegment = (index: number, patch: Partial<FlightSegment>) => {
     setExpenseForm(current => {
       const segments = [...(current.Flight_Segments || [])];
@@ -684,11 +716,11 @@ export default function ExpensesTab({ trip }: Props) {
   return (
     <div className="p-5">
       {/* Sub-tab bar */}
-      <div className="flex gap-1 mb-5 bg-slate-100 rounded-xl p-1">
+      <div className="flex gap-1 mb-5 rounded-xl border border-[#e3ddcf] bg-[#f5f2e8] p-1">
         {subTabs.map(tab => (
           <button key={tab.id} onClick={() => setActiveSubTab(tab.id as any)}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-medium transition-all
-              ${activeSubTab === tab.id ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+            className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-xs font-bold transition-colors
+              ${activeSubTab === tab.id ? 'bg-[#111111] text-[#ffc91a] shadow-sm' : 'text-slate-600 hover:bg-white hover:text-[#111111]'}`}>
             {tab.icon}{tab.label}
           </button>
         ))}

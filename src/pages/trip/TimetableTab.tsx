@@ -8,6 +8,7 @@ interface Props {
   trip: Trip;
   items: ItineraryItem[];
   tripDays: Array<{ day: number; date: string }>;
+  onSelectItem?: (item: ItineraryItem) => void;
 }
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -36,7 +37,7 @@ const TOTAL_HEIGHT = HOUR_HEIGHT * 24;
 const DESKTOP_VISIBLE_DAYS = 5;
 const MOBILE_VISIBLE_DAYS = 3;
 
-export default function TimetableTab({ trip, items, tripDays }: Props) {
+export default function TimetableTab({ trip, items, tripDays, onSelectItem }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [startDayIdx, setStartDayIdx] = useState(0);
   const [isMobile, setIsMobile] = useState(false);
@@ -227,9 +228,14 @@ export default function TimetableTab({ trip, items, tripDays }: Props) {
                       style={{ top: 2, backgroundColor: `${color}20`, borderLeft: `3px solid ${color}` }}
                     >
                       {noTimeItems.map(item => (
-                        <div key={item.Itinerary_ID} className="truncate text-slate-600">
+                        <button
+                          key={item.Itinerary_ID}
+                          type="button"
+                          onClick={() => onSelectItem?.(item)}
+                          className="block w-full truncate text-left text-slate-700 hover:underline"
+                        >
                           {item.Activity_Name || item.Activity}
-                        </div>
+                        </button>
                       ))}
                     </div>
                   )}
@@ -245,6 +251,10 @@ export default function TimetableTab({ trip, items, tripDays }: Props) {
                     return (
                       <div
                         key={item.Itinerary_ID}
+                        onClick={() => onSelectItem?.(item)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectItem?.(item); } }}
                         className="absolute rounded-md overflow-hidden cursor-pointer group transition-shadow hover:shadow-md z-10"
                         style={{
                           top: `${top}px`,
@@ -254,7 +264,7 @@ export default function TimetableTab({ trip, items, tripDays }: Props) {
                           backgroundColor: `${color}18`,
                           borderLeft: `3px solid ${color}`,
                         }}
-                        title={`${formatTime(item.Time)} ${item.Activity_Name || item.Activity}`}
+                        title={`${formatTime(item.Time)} ${item.Activity_Name || item.Activity}（點擊編輯）`}
                       >
                         <div className="px-1 py-0.5 h-full flex flex-col justify-start overflow-hidden">
                           {!isShort && (

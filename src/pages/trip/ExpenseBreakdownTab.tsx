@@ -412,13 +412,13 @@ export default function ExpenseBreakdownTab({ trip, expenses, tripMembers, categ
           <select
             value={displayCurrency}
             onChange={e => handleCurrencyChange(e.target.value)}
-            className="text-sm border border-blue-200 rounded-lg px-2 py-1.5 bg-blue-50 text-blue-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="text-sm border border-[#d8ceb9] rounded-lg px-2 py-1.5 bg-[#faf8f2] text-[#111111] font-semibold focus:outline-none focus:ring-2 focus:ring-[#111111]"
           >
             {SUPPORTED_CURRENCIES.map(c => (
               <option key={c} value={c}>{c}</option>
             ))}
           </select>
-          {rateLoading && <RefreshCw size={13} className="animate-spin text-blue-500" />}
+          {rateLoading && <RefreshCw size={13} className="animate-spin text-[#9a7100]" />}
           {displayCurrency !== trip.Base_Currency && !rateLoading && missingRateExpenses.length === 0 && (
             <span className="text-xs text-slate-400">按每筆支出日期匯率</span>
           )}
@@ -444,6 +444,33 @@ export default function ExpenseBreakdownTab({ trip, expenses, tripMembers, categ
           </span>
         )}
       </div>
+
+      {/* 類別佔比視覺化長條圖 */}
+      {grandTotal > 0 && !noResolvedAmounts && (
+        <div className="mb-4 rounded-xl border border-[#e3ddcf] bg-[#faf8f2] p-3.5 space-y-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#9b907c]">各分類花費佔比</p>
+          <div className="space-y-1.5">
+            {categoryStructure
+              .map(({ main }) => ({ main, total: mainCategoryTotal[main] || 0 }))
+              .filter(c => c.total > 0)
+              .sort((a, b) => b.total - a.total)
+              .map(({ main, total }) => {
+                const pct = Math.round((total / grandTotal) * 100);
+                return (
+                  <div key={main} className="flex items-center gap-2.5 text-xs">
+                    <span className="w-16 shrink-0 truncate font-semibold text-[#111111]">{main}</span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#e3ddcf]">
+                      <div className="h-full rounded-full bg-[#111111] transition-all duration-500" style={{ width: `${Math.max(pct, 2)}%` }} />
+                    </div>
+                    <span className="w-9 shrink-0 text-right font-mono font-bold text-[#8a6500]">{pct}%</span>
+                    <span className="hidden sm:inline w-24 shrink-0 text-right font-mono text-slate-600">{fmtAmt(total, true)}</span>
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
+
       {hasInclusiveDateExpenses && (
         <p className="mb-4 rounded-lg bg-[#fff8df] px-3 py-2 text-xs leading-5 text-[#8a6500]">
           租賃汽車及保險按開始至結束日期首尾兩日計算；每日分析金額以分為單位分配，四捨五入餘數放在最後一天。此分配只影響分析，不改變分帳結算總額。
