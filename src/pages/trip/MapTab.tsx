@@ -3,7 +3,6 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapPin, AlertTriangle, ChevronLeft, ChevronRight, Loader2, Maximize2, Minimize2, Navigation } from 'lucide-react';
 import { ItineraryItem, Trip } from '../../api/supabaseApi';
-import { supabase } from '../../lib/supabase';
 import { getDayColor } from '../../lib/dayColors';
 import { geocodeWithNominatim, hasCachedNominatimQuery } from '../../lib/nominatim';
 
@@ -47,31 +46,10 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-// Fetch cached polylines for a set of coordinate pairs
 async function fetchCachedPolylines(
-  pairs: Array<{ originCoords: string; destCoords: string }>,
+  _pairs: Array<{ originCoords: string; destCoords: string }>,
 ): Promise<Record<string, string>> {
-  if (pairs.length === 0) return {};
-  const result: Record<string, string> = {};
-  try {
-    const orFilters = pairs.map(p =>
-      `and(origin_coords.eq.${p.originCoords},dest_coords.eq.${p.destCoords},travel_mode.eq.TRANSIT)`,
-    );
-    const { data } = await supabase
-      .from('route_cache')
-      .select('origin_coords,dest_coords,polyline')
-      .or(orFilters.join(','));
-    if (data) {
-      for (const row of data) {
-        if (row.polyline) {
-          result[`${row.origin_coords}|${row.dest_coords}`] = row.polyline;
-        }
-      }
-    }
-  } catch {
-    // Ignore errors (table may not exist)
-  }
-  return result;
+  return {};
 }
 
 interface Props {

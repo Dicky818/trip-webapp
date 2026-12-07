@@ -1,66 +1,99 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { supabase } from '../lib/supabase';
-import type { User, Session } from '../lib/supabase';
+import {
+  connectGitHubRepo,
+  ensureIndexLoaded,
+  flushPendingGitHubWrites,
+  getAuthConfig,
+  GitHubAuthConfig,
+  resetRemoteSyncFlags,
+  setAuthConfig,
+  startLocalOnlySession,
+} from '../lib/githubStorage';
+
+export interface AppUser {
+  id: string;
+  email: string;
+  user_metadata: {
+    full_name: string;
+    avatar_url?: string;
+  };
+}
 
 interface AuthContextType {
-  user: User | null;
-  session: Session | null;
+  user: AppUser | null;
+  authConfig: GitHubAuthConfig | null;
   loading: boolean;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGitHub: (token: string, repoName: string) => Promise<void>;
+  signInLocally: (displayName?: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
-  session: null,
+  authConfig: null,
   loading: true,
-  signInWithGoogle: async () => {},
+  signInWithGitHub: async () => {},
+  signInLocally: async () => {},
   signOut: async () => {},
 });
 
+function toAppUser(config: GitHubAuthConfig | null): AppUser | null {
+  if (!config) return null;
+  return {
+    id: config.user.id,
+    email: config.user.email,
+    user_metadata: {
+      full_name: config.user.name || config.user.login,
+      avatar_url: config.user.avatarUrl || undefined,
+    },
+  };
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
+  const [authConfig, setConfigState] = useState<GitHubAuthConfig | null>(() => getAuthConfig());
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
+    const existing = getAuthConfig();
+    setConfigState(existing);
+    if (existing) {
+      void ensureIndexLoaded().finally(() => setLoading(false));
+    } else {
       setLoading(false);
-    });
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      setLoading(false);
-    });
-
-    return () => subscription.unsubscribe();
+    }
   }, []);
 
-  const signInWithGoogle = async () => {
-    const redirectTo = window.location.origin + window.location.pathname;
-    await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo,
-        queryParams: {
-          access_type: 'offline',
-          prompt: 'consent',
-        },
-      },
-    });
+  const signInWithGitHub = async (token: string, repoName: string) => {
+    const config = await connectGitHubRepo(token, repoName);
+    resetRemoteSyncFlags();
+    setConfigState(config);
+    await ensureIndexLoaded(true);
+  };
+
+  const signInLocally = async (displayName?: string) => {
+    const config = startLocalOnlySession(displayName);
+    resetRemoteSyncFlags();
+    setConfigState(config);
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    await flushPendingGitHubWrites().catch(() => {});
+    resetRemoteSyncFlags();
+    setAuthConfig(null);
+    setConfigState(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, session, loading, signInWithGoogle, signOut }}>
+    <AuthContext.Provider
+      value={{
+        user: toAppUser(authConfig),
+        authConfig,
+        loading,
+        signInWithGitHub,
+        signInLocally,
+        signOut,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

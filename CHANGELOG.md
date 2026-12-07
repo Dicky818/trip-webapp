@@ -5,6 +5,17 @@
 
 ---
 
+## [0.12.0] - 2026-12-06
+
+### Changed
+- **全面移除 Supabase Database 依賴，改用「GitHub 私有 Repo + 本機快取」儲存架構**：
+  - 新增 `src/lib/githubStorage.ts`，將行程索引（`index.json`）與各行程資料（`trips/{tripId}.json`）以 JSON 儲存於使用者的專屬私有 GitHub Repo（登入時若 Repo 尚未建立將自動建立為 Private，寫入採用 350ms 合併排程與 SHA 衝突重試）
+  - 重寫 `AuthContext.tsx` 與 `LoginPage.tsx`，支援 **GitHub Personal Access Token 連結私有 Repo**，並提供**免登入純本機儲存試用模式**
+  - 新增 `src/lib/geminiClient.ts` 與「系統設定 → Gemini API Key」欄位，無需後端 Edge Functions 即可使用「05 助手」與「收據掃描辨識」
+  - 更新 `index.html` CSP 放行 `api.github.com` 與 `generativelanguage.googleapis.com`；簡化 `.github/workflows/ci.yml`，不再需要設定任何 Supabase Secrets 即可自動部署至 `gh-pages`
+
+---
+
 ## [0.11.0] - 2026-12-06
 
 ### Added

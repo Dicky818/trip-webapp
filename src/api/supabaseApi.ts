@@ -1,9 +1,8 @@
 // ============================================================
-// Supabase API 統一呼叫層
-// 取代原有的 GAS API，直接與 Supabase 資料庫互動
+// GitHub Private Repo + Local Cache API 統一呼叫層
+// 完全不依賴 Supabase Database，資料以 JSON 儲存在個人私有 GitHub Repo 與本機快取
 // ============================================================
 
-import { supabase } from '../lib/supabase';
 import type {
   Accommodation,
   Booking,
@@ -26,6 +25,16 @@ import type {
 import { calculateFlightDuration, normalizeFlightSegments } from '../lib/flightDuration';
 import { calcSettlement } from '../lib/settlement';
 import { fetchExchangeRate, fetchHistoricalExchangeRate, fetchLiveExchangeRate } from '../lib/exchangeRate';
+import { analyzeReceiptWithGemini, generateTripAdviceWithGemini } from '../lib/geminiClient';
+import {
+  ensureIndexLoaded,
+  ensureTripBundleLoaded,
+  getAuthConfig,
+  readLocalIndex,
+  readLocalTripBundle,
+  writeLocalIndex,
+  writeLocalTripBundle,
+} from '../lib/githubStorage';
 
 export type {
   Accommodation,
@@ -48,1086 +57,570 @@ export type {
 };
 export { calculateFlightDuration };
 
-// ── Row mappers (DB columns → App interface) ───────────────
+type ApiResult<T> = { success: true; data: T } | { success: false; error: string };
 
-function rowToTrip(r: Record<string, unknown>): Trip {
-  return {
-    Trip_ID: r.id as string,
-    Trip_Name: r.trip_name as string,
-    Start_Date: (r.start_date as string) || '',
-    End_Date: (r.end_date as string) || '',
-    Base_Currency: (r.base_currency as string) || 'HKD',
-    Created_At: (r.created_at as string) || '',
-    Updated_At: (r.updated_at as string) || '',
-    Status: r.deleted_at ? 'Deleted' : 'active',
-    Share_Code: (r.share_code as string) || '',
-    Owner_Display_Name: (r.owner_display_name as string) || '',
-    Traveler_Names: Array.isArray(r.traveler_names) ? (r.traveler_names as unknown[]).filter((name): name is string => typeof name === 'string' && name.trim().length > 0) : [],
-    Deleted_At: (r.deleted_at as string) || null,
-    // NOTE: share_password is intentionally NOT mapped here to prevent exposure in API responses.
-    // Password verification is handled server-side via verify_share_password() RPC.
-  };
-}
-
-function rowToFlight(r: Record<string, unknown>): Flight {
-  return {
-    Flight_ID: r.id as string,
-    Trip_ID: r.trip_id as string,
-    Flight_No: (r.flight_no as string) || '',
-    Flight_Date: (r.flight_date as string) || '',
-    Airline: '',
-    Departure_Location: (r.departure_location as string) || '',
-    Arrival_Location: (r.arrival_location as string) || '',
-    Departure_Time: (r.departure_time as string) || '',
-    Arrival_Time: (r.arrival_time as string) || '',
-    Arrival_Date: (r.arrival_date as string) || '',
-    Duration: (r.duration as string) || '',
-    Status: 'confirmed',
-    Source_Type: 'manual',
-    Attachment: (r.attachment as string) || '',
-    Created_At: (r.created_at as string) || '',
-    Updated_At: (r.updated_at as string) || '',
-  };
-}
-
-function rowToAccommodation(r: Record<string, unknown>): Accommodation {
-  return {
-    Accommodation_ID: r.id as string,
-    Trip_ID: r.trip_id as string,
-    Name: (r.name as string) || '',
-    Address: (r.address as string) || '',
-    Check_In_Date: (r.check_in_date as string) || '',
-    Check_Out_Date: (r.check_out_date as string) || '',
-    Price: (r.price as number) || 0,
-    Attachment: (r.attachment as string) || '',
-    Created_At: (r.created_at as string) || '',
-    Updated_At: (r.updated_at as string) || '',
-  };
-}
-
-function rowToBooking(r: Record<string, unknown>): Booking {
-  return {
-    Booking_ID: r.id as string,
-    Trip_ID: r.trip_id as string,
-    Booking_Name: (r.booking_name as string) || '',
-    Booking_Type: (r.booking_type as string) || '',
-    Location: (r.location as string) || '',
-    Date: (r.date as string) || '',
-    Price: (r.price as number) || 0,
-    Attachment: (r.attachment as string) || '',
-    Created_At: (r.created_at as string) || '',
-    Updated_At: (r.updated_at as string) || '',
-  };
-}
-
-function rowToItinerary(r: Record<string, unknown>): ItineraryItem {
-  return {
-    Itinerary_ID: r.id as string,
-    Trip_ID: r.trip_id as string,
-    Day_Number: r.day_number as number,
-    Date: (r.date as string) || '',
-    Time: (r.time as string) || '',
-    Activity_Name: (r.activity_name as string) || '',
-    Activity: (r.activity as string) || '',
-    Note: (r.note as string) || '',
-    Location: (r.location as string) || '',
-    Sort_Order: (r.sort_order as number) || 0,
-    Lat: r.lat as number | undefined,
-    Lng: r.lng as number | undefined,
-    Created_At: (r.created_at as string) || '',
-    Updated_At: (r.updated_at as string) || '',
-  };
-}
-
-function rowToExpense(r: Record<string, unknown>): Expense {
-  return {
-    Expense_ID: r.id as string,
-    Trip_ID: r.trip_id as string,
-    Date: (r.date as string) || '',
-    Main_Category: (r.main_category as string) || '',
-    Sub_Category: (r.sub_category as string) || '',
-    Note: (r.note as string) || '',
-    Original_Amount: (r.original_amount as number) || 0,
-    Currency: (r.currency as string) || 'HKD',
-    Exchange_Rate: (r.exchange_rate as number) || 1,
-    Base_Amount: (r.base_amount as number) || 0,
-    Payer: (r.payer as string) || '',
-    Payer_ID: (r.payer_id as string) || undefined,
-    Splitters: (r.splitters as string) || '',
-    Splitter_IDs: (r.splitter_ids as string[]) || undefined,
-    Is_Settled: r.is_settled as boolean,
-    // Detail fields populated by getExpenses from expense_details table
-    Flight_No: '',
-    Airline: '',
-    Departure_Location: '',
-    Arrival_Location: '',
-    Flight_Date: '',
-    Departure_Time: '',
-    Landing_Time: '',
-    Arrival_Date: '',
-    Arrival_Time: '',
-    Return_Landing_Time: '',
-    Flight_Status: '',
-    Accommodation_Name: '',
-    Accommodation_Address: '',
-    Check_In_Date: '',
-    Check_Out_Date: '',
-    Rail_Start_Date: '',
-    Rail_End_Date: '',
-    Rail_Order_No: '',
-    Rail_Platform: '',
-    Rental_Pickup_Date: '',
-    Rental_Return_Date: '',
-    Insurance_Start_Date: '',
-    Insurance_End_Date: '',
-    Is_Booking: (r.is_booking as boolean) || false,
-    Created_At: (r.created_at as string) || '',
-    Updated_At: (r.updated_at as string) || '',
-  };
-}
-
-function rowToCategory(r: Record<string, unknown>): Category {
-  return {
-    Category_ID: r.id as string,
-    Main_Category: (r.main_category as string) || '',
-    Sub_Category: (r.sub_category as string) || '',
-    Is_Active: r.is_active ? 'TRUE' : 'FALSE',
-    Created_At: (r.created_at as string) || '',
-    Updated_At: (r.created_at as string) || '',
-  };
-}
-
-function rowToMember(r: Record<string, unknown>): Member {
-  return {
-    Member_ID: r.id as string,
-    Member_Name: (r.member_name as string) || '',
-    Is_Active: r.is_active ? 'TRUE' : 'FALSE',
-    Created_At: (r.created_at as string) || '',
-    Updated_At: (r.created_at as string) || '',
-  };
-}
-
-// ── Helper ─────────────────────────────────────────────────
-function ok<T>(data: T): { success: true; data: T } {
+function ok<T>(data: T): ApiResult<T> {
   return { success: true, data };
 }
-function err(msg: string): { success: false; error: string } {
+function err<T = never>(msg: string): ApiResult<T> {
   return { success: false, error: msg };
 }
 
-// ── API ────────────────────────────────────────────────────
-// Never request share_password_hash in browser-accessible trip queries.
-// The database also enforces this separation with column privileges.
-const TRIP_READ_FIELDS = 'id, user_id, trip_name, start_date, end_date, base_currency, share_code, owner_display_name, traveler_names, deleted_at, created_at, updated_at';
+function newId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function findTripIdForRecord(
+  predicate: (bundle: ReturnType<typeof readLocalTripBundle>) => boolean,
+): string | null {
+  const index = readLocalIndex();
+  for (const t of index.trips) {
+    const bundle = readLocalTripBundle(t.Trip_ID);
+    if (predicate(bundle)) return t.Trip_ID;
+  }
+  return null;
+}
 
 export const api = {
-
   // ── Trips ────────────────────────────────────────────────
   getTrips: async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return err('User not logged in');
-
-    // Get trips owned by user
-    const { data: ownedTrips, error: ownedError } = await supabase
-      .from('trips')
-      .select(TRIP_READ_FIELDS)
-      .eq('user_id', user.id)
-      .is('deleted_at', null);
-
-    if (ownedError) return err(ownedError.message);
-
-    // Get trips where user is a collaborator (using new trip_members table)
-    const { data: collabRecords, error: collabError } = await supabase
-      .from('trip_members')
-      .select('trip_id')
-      .eq('user_id', user.id)
-      .eq('role', 'collaborator');
-
-    if (collabError) return err(collabError.message);
-
-    let collabTrips: any[] = [];
-    if (collabRecords && collabRecords.length > 0) {
-      const tripIds = collabRecords.map(r => r.trip_id);
-        const { data: sharedTrips, error: sharedError } = await supabase
-          .from('trips')
-          .select(TRIP_READ_FIELDS)
-          .in('id', tripIds)
-          .is('deleted_at', null);
-
-      if (!sharedError && sharedTrips) {
-        collabTrips = sharedTrips;
-      }
-    }
-
-    // Combine and deduplicate
-    const allTripsMap = new Map();
-    
-    (ownedTrips || []).forEach(t => {
-      allTripsMap.set(t.id, { ...rowToTrip(t), Is_Owner: true });
-    });
-    
-    collabTrips.forEach(t => {
-      if (!allTripsMap.has(t.id)) {
-        allTripsMap.set(t.id, { ...rowToTrip(t), Is_Owner: false });
-      }
-    });
-
-    const result = Array.from(allTripsMap.values()).sort((a, b) => {
-      return new Date(b.Start_Date).getTime() - new Date(a.Start_Date).getTime();
-    });
-
+    const index = await ensureIndexLoaded();
+    const result = index.trips
+      .filter(t => !t.Deleted_At && t.Status !== 'Deleted')
+      .map(t => ({ ...t, Is_Owner: t.Is_Owner !== false }))
+      .sort((a, b) => new Date(b.Start_Date).getTime() - new Date(a.Start_Date).getTime());
     return ok(result);
   },
 
   getTripById: async (tripId: string) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    const { data, error } = await supabase
-      .from('trips')
-      .select(TRIP_READ_FIELDS)
-      .eq('id', tripId)
-      .is('deleted_at', null)
-      .single();
-    if (error) return err(error.message);
-    const trip = rowToTrip(data);
-    // Check if current user is the owner
-    const isOwner = user && data.user_id === user.id;
-    return ok({ ...trip, Is_Owner: !!isOwner });
+    const index = await ensureIndexLoaded();
+    const trip = index.trips.find(t => t.Trip_ID === tripId && !t.Deleted_At && t.Status !== 'Deleted');
+    if (!trip) return err('找不到此行程');
+    return ok({ ...trip, Is_Owner: trip.Is_Owner !== false });
   },
 
   createTrip: async (body: Partial<Trip>) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return err('User not logged in');
-    const { data: profile } = await supabase
-      .from('user_profiles')
-      .select('display_name')
-      .eq('id', user.id)
-      .maybeSingle();
-    const ownerName = String(profile?.display_name || '').trim();
-    const { data, error } = await supabase
-      .from('trips')
-      .insert({
-        user_id: user.id,
-        trip_name: body.Trip_Name,
-        start_date: body.Start_Date || null,
-        end_date: body.End_Date || null,
-        base_currency: body.Base_Currency || 'HKD',
-        owner_display_name: ownerName || null,
-        traveler_names: ownerName ? [ownerName] : [],
-      })
-      .select(TRIP_READ_FIELDS)
-      .single();
-    if (error) return err(error.message);
-
-    // The database trigger atomically adds the trip creator as the owner
-    // membership row. Avoid client-side membership inserts entirely.
-    return ok(rowToTrip(data));
+    const index = await ensureIndexLoaded();
+    const auth = getAuthConfig();
+    const ownerName = (index.profile?.Display_Name || auth?.user.name || '創建者').trim();
+    const ts = nowIso();
+    const trip: Trip = {
+      Trip_ID: newId(),
+      Trip_Name: (body.Trip_Name || '未命名行程').trim(),
+      Start_Date: body.Start_Date || '',
+      End_Date: body.End_Date || '',
+      Base_Currency: body.Base_Currency || 'HKD',
+      Created_At: ts,
+      Updated_At: ts,
+      Status: 'active',
+      Share_Code: '',
+      Owner_Display_Name: ownerName,
+      Traveler_Names: ownerName ? [ownerName] : [],
+      Deleted_At: null,
+      Is_Owner: true,
+    };
+    const nextIndex = { ...index, trips: [trip, ...index.trips] };
+    writeLocalIndex(nextIndex, `feat(trip): create ${trip.Trip_Name}`);
+    writeLocalTripBundle(trip.Trip_ID, readLocalTripBundle(trip.Trip_ID), `feat(trip): init bundle for ${trip.Trip_Name}`);
+    return ok(trip);
   },
 
   updateTrip: async (tripId: string, body: Partial<Trip>) => {
-    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (body.Trip_Name !== undefined) updates.trip_name = body.Trip_Name;
-    if (body.Start_Date !== undefined) updates.start_date = body.Start_Date || null;
-    if (body.End_Date !== undefined) updates.end_date = body.End_Date || null;
-    if (body.Base_Currency !== undefined) updates.base_currency = body.Base_Currency;
-    if (body.Owner_Display_Name !== undefined) updates.owner_display_name = body.Owner_Display_Name || null;
+    const index = await ensureIndexLoaded();
+    const idx = index.trips.findIndex(t => t.Trip_ID === tripId);
+    if (idx === -1) return err('找不到此行程');
+
+    const prev = index.trips[idx];
+    const updated: Trip = { ...prev, Updated_At: nowIso() };
+    if (body.Trip_Name !== undefined) updated.Trip_Name = body.Trip_Name;
+    if (body.Start_Date !== undefined) updated.Start_Date = body.Start_Date || '';
+    if (body.End_Date !== undefined) updated.End_Date = body.End_Date || '';
+    if (body.Base_Currency !== undefined) updated.Base_Currency = body.Base_Currency;
+    if (body.Owner_Display_Name !== undefined) updated.Owner_Display_Name = body.Owner_Display_Name || '';
     if (body.Traveler_Names !== undefined) {
       const seen = new Set<string>();
-      const names = (body.Traveler_Names || []).map(name => String(name).trim()).filter(Boolean).filter(name => {
-        const key = name.toLocaleLowerCase();
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-      updates.traveler_names = names;
+      updated.Traveler_Names = (body.Traveler_Names || [])
+        .map(n => String(n).trim())
+        .filter(Boolean)
+        .filter(n => {
+          const k = n.toLocaleLowerCase();
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
     }
-    if (body.Deleted_At !== undefined) updates.deleted_at = body.Deleted_At || null;
-    const { error } = await supabase.from('trips').update(updates).eq('id', tripId);
-    if (error) return err(error.message);
+    if (body.Deleted_At !== undefined) {
+      updated.Deleted_At = body.Deleted_At || null;
+      updated.Status = body.Deleted_At ? 'Deleted' : 'active';
+    }
+
+    const nextTrips = [...index.trips];
+    nextTrips[idx] = updated;
+    writeLocalIndex({ ...index, trips: nextTrips }, `chore(trip): update ${updated.Trip_Name}`);
     return ok({ Trip_ID: tripId });
   },
 
   deleteTrip: async (tripId: string) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return err('User not logged in');
-    const { error } = await supabase
-      .from('trips')
-      .update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-      .eq('id', tripId)
-      .eq('user_id', user.id)
-      .is('deleted_at', null);
-    if (error) return err(error.message);
-    return ok(null);
+    return api.updateTrip(tripId, { Deleted_At: nowIso() });
   },
 
-  // ── Trip Sharing ─────────────────────────────────────────
-  generateShareCode: async (tripId: string) => {
-    // Use crypto.getRandomValues for cryptographically secure random codes
-    const codeArray = new Uint8Array(6);
-    crypto.getRandomValues(codeArray);
-    const shareCode = Array.from(codeArray, b => b.toString(36)).join('').substring(0, 6).toUpperCase();
-
-    const pwArray = new Uint8Array(6);
-    crypto.getRandomValues(pwArray);
-    const sharePassword = Array.from(pwArray, b => b.toString(36)).join('').substring(0, 6).toUpperCase();
-
-    // Update share_code only (NO plaintext password stored in DB)
-    const { error } = await supabase
-      .from('trips')
-      .update({ share_code: shareCode })
-      .eq('id', tripId);
-    if (error) return err(error.message);
-
-    // Store bcrypt hash via SECURITY DEFINER RPC (never store plaintext)
-    const { error: hashError } = await supabase
-      .rpc('update_share_password_hash', { p_trip_id: tripId, p_password: sharePassword });
-    if (hashError) return err(hashError.message);
-
-    // Return the plaintext password ONCE to the owner so they can share it
-    // It is NOT stored anywhere in the database — only the bcrypt hash is persisted
-    return ok({ shareCode, sharePassword });
+  // ── Trip Sharing (GitHub Repo Mode: JSON 匯出／私有 Repo 協作) ─
+  generateShareCode: async (_tripId: string): Promise<ApiResult<{ shareCode: string; sharePassword: string }>> => {
+    return err('已切換為 GitHub 私有儲存模式：請於 GitHub Repo 設定邀請旅伴權限，或使用 PDF／Markdown 匯出分享。');
   },
 
-  joinTripByCode: async (shareCode: string, sharePassword: string) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return err('User not logged in');
-
-    // The SECURITY DEFINER RPC validates both credentials and creates the
-    // collaborator membership atomically. A disclosed trip UUID is therefore
-    // never enough to join a shared trip.
-    const { data: tripId, error: verifyError } = await supabase
-      .rpc('join_trip_with_share_credentials', {
-        p_share_code: shareCode.trim(),
-        p_password: sharePassword.trim(),
-      });
-
-    if (verifyError) return err(`RPC error: ${verifyError.message} (code: ${verifyError.code})`);
-    if (!tripId) return err('分享碼或密碼不正確，請重新確認');
-    return ok({ Trip_ID: tripId });
+  joinTripByCode: async (_shareCode: string, _sharePassword: string): Promise<ApiResult<{ Trip_ID: string }>> => {
+    return err('GitHub 私有儲存模式不支援分享碼加入；若旅伴已把你加入私有 Repo 協作者，請於登入頁填寫該 Repo 名稱。');
   },
 
   getTripCollaborators: async (tripId: string) => {
-    // Now reads from trip_members table
-    const { data, error } = await supabase
-      .from('trip_members')
-      .select('*')
-      .eq('trip_id', tripId);
-      
-    if (error) return err(error.message);
-    // Map trip_members rows to TripCollaborator interface for backward compat
-    const mapped = (data || []).map((r: any) => ({
-      id: r.id as string,
-      trip_id: r.trip_id as string,
-      user_id: r.user_id as string,
-      role: r.role as 'owner' | 'collaborator',
-      joined_at: r.joined_at as string,
-      display_name: r.display_name as string,
-    } as TripCollaborator));
-    return ok(mapped);
+    const index = await ensureIndexLoaded();
+    const trip = index.trips.find(t => t.Trip_ID === tripId);
+    const auth = getAuthConfig();
+    if (!trip) return ok([] as TripCollaborator[]);
+    return ok([{
+      id: auth?.user.id || 'owner',
+      trip_id: tripId,
+      user_id: auth?.user.id || 'owner',
+      role: 'owner',
+      joined_at: trip.Created_At || nowIso(),
+      display_name: trip.Owner_Display_Name || auth?.user.name || '創建者',
+    } as TripCollaborator]);
   },
 
-  removeCollaborator: async (collaboratorId: string) => {
-    // Now deletes from trip_members table
-    const { error } = await supabase
-      .from('trip_members')
-      .delete()
-      .eq('id', collaboratorId);
-    if (error) return err(error.message);
+  removeCollaborator: async (_collaboratorId: string) => {
     return ok(null);
   },
 
   // ── Flights ──────────────────────────────────────────────
   getFlights: async (tripId: string) => {
-    const { data, error } = await supabase
-      .from('flights')
-      .select('*')
-      .eq('trip_id', tripId)
-      .order('flight_date');
-    if (error) return err(error.message);
-    return ok((data || []).map(rowToFlight));
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const sorted = [...bundle.flights].sort((a, b) => (a.Flight_Date || '').localeCompare(b.Flight_Date || ''));
+    return ok(sorted);
   },
 
   createFlight: async (body: Partial<Flight>) => {
-    const { data, error } = await supabase
-      .from('flights')
-      .insert({
-        trip_id: body.Trip_ID,
-        flight_no: body.Flight_No || '',
-        flight_date: body.Flight_Date || null,
-        departure_location: body.Departure_Location || '',
-        arrival_location: body.Arrival_Location || '',
-        departure_time: body.Departure_Time || '',
-        arrival_time: body.Arrival_Time || '',
-        arrival_date: body.Arrival_Date || null,
-        duration: body.Duration || '',
-        attachment: body.Attachment || '',
-      })
-      .select()
-      .single();
-    if (error) return err(error.message);
-    return ok(rowToFlight(data));
+    const tripId = body.Trip_ID || '';
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const ts = nowIso();
+    const flight: Flight = {
+      Flight_ID: newId(),
+      Trip_ID: tripId,
+      Flight_No: body.Flight_No || '',
+      Flight_Date: body.Flight_Date || '',
+      Airline: body.Airline || '',
+      Departure_Location: body.Departure_Location || '',
+      Arrival_Location: body.Arrival_Location || '',
+      Departure_Time: body.Departure_Time || '',
+      Arrival_Time: body.Arrival_Time || '',
+      Arrival_Date: body.Arrival_Date || '',
+      Duration: body.Duration || '',
+      Status: 'confirmed',
+      Source_Type: 'manual',
+      Attachment: body.Attachment || '',
+      Created_At: ts,
+      Updated_At: ts,
+    };
+    writeLocalTripBundle(tripId, { ...bundle, flights: [...bundle.flights, flight] });
+    return ok(flight);
   },
 
   updateFlight: async (flightId: string, body: Partial<Flight>) => {
-    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (body.Flight_No !== undefined) updates.flight_no = body.Flight_No;
-    if (body.Flight_Date !== undefined) updates.flight_date = body.Flight_Date || null;
-    if (body.Departure_Location !== undefined) updates.departure_location = body.Departure_Location;
-    if (body.Arrival_Location !== undefined) updates.arrival_location = body.Arrival_Location;
-    if (body.Departure_Time !== undefined) updates.departure_time = body.Departure_Time;
-    if (body.Arrival_Time !== undefined) updates.arrival_time = body.Arrival_Time;
-    if (body.Arrival_Date !== undefined) updates.arrival_date = body.Arrival_Date || null;
-    if (body.Duration !== undefined) updates.duration = body.Duration;
-    if (body.Attachment !== undefined) updates.attachment = body.Attachment;
-    const { error } = await supabase.from('flights').update(updates).eq('id', flightId);
-    if (error) return err(error.message);
+    const tripId = body.Trip_ID || findTripIdForRecord(b => b.flights.some(f => f.Flight_ID === flightId));
+    if (!tripId) return err('找不到航班記錄');
+    const bundle = readLocalTripBundle(tripId);
+    const flights = bundle.flights.map(f => (f.Flight_ID === flightId ? { ...f, ...body, Updated_At: nowIso() } : f));
+    writeLocalTripBundle(tripId, { ...bundle, flights });
     return ok(null);
   },
 
   deleteFlight: async (flightId: string) => {
-    const { error } = await supabase.from('flights').delete().eq('id', flightId);
-    if (error) return err(error.message);
+    const tripId = findTripIdForRecord(b => b.flights.some(f => f.Flight_ID === flightId));
+    if (!tripId) return ok(null);
+    const bundle = readLocalTripBundle(tripId);
+    writeLocalTripBundle(tripId, { ...bundle, flights: bundle.flights.filter(f => f.Flight_ID !== flightId) });
     return ok(null);
   },
 
   // ── Accommodations ───────────────────────────────────────
   getAccommodations: async (tripId: string) => {
-    const { data, error } = await supabase
-      .from('accommodations')
-      .select('*')
-      .eq('trip_id', tripId)
-      .order('check_in_date');
-    if (error) return err(error.message);
-    return ok((data || []).map(rowToAccommodation));
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const sorted = [...bundle.accommodations].sort((a, b) => (a.Check_In_Date || '').localeCompare(b.Check_In_Date || ''));
+    return ok(sorted);
   },
 
   createAccommodation: async (body: Partial<Accommodation>) => {
-    const { data, error } = await supabase
-      .from('accommodations')
-      .insert({
-        trip_id: body.Trip_ID,
-        name: body.Name || '',
-        address: body.Address || '',
-        check_in_date: body.Check_In_Date || null,
-        check_out_date: body.Check_Out_Date || null,
-        price: Number(body.Price) || 0,
-        attachment: body.Attachment || '',
-      })
-      .select()
-      .single();
-    if (error) return err(error.message);
-    return ok(rowToAccommodation(data));
+    const tripId = body.Trip_ID || '';
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const ts = nowIso();
+    const acc: Accommodation = {
+      Accommodation_ID: newId(),
+      Trip_ID: tripId,
+      Name: body.Name || '',
+      Address: body.Address || '',
+      Check_In_Date: body.Check_In_Date || '',
+      Check_Out_Date: body.Check_Out_Date || '',
+      Price: Number(body.Price) || 0,
+      Attachment: body.Attachment || '',
+      Created_At: ts,
+      Updated_At: ts,
+    };
+    writeLocalTripBundle(tripId, { ...bundle, accommodations: [...bundle.accommodations, acc] });
+    return ok(acc);
   },
 
   updateAccommodation: async (accommodationId: string, body: Partial<Accommodation>) => {
-    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (body.Name !== undefined) updates.name = body.Name;
-    if (body.Address !== undefined) updates.address = body.Address;
-    if (body.Check_In_Date !== undefined) updates.check_in_date = body.Check_In_Date || null;
-    if (body.Check_Out_Date !== undefined) updates.check_out_date = body.Check_Out_Date || null;
-    if (body.Price !== undefined) updates.price = Number(body.Price) || 0;
-    if (body.Attachment !== undefined) updates.attachment = body.Attachment;
-    const { error } = await supabase.from('accommodations').update(updates).eq('id', accommodationId);
-    if (error) return err(error.message);
+    const tripId = body.Trip_ID || findTripIdForRecord(b => b.accommodations.some(a => a.Accommodation_ID === accommodationId));
+    if (!tripId) return err('找不到住宿記錄');
+    const bundle = readLocalTripBundle(tripId);
+    const accommodations = bundle.accommodations.map(a =>
+      a.Accommodation_ID === accommodationId ? { ...a, ...body, Updated_At: nowIso() } : a
+    );
+    writeLocalTripBundle(tripId, { ...bundle, accommodations });
     return ok(null);
   },
 
   deleteAccommodation: async (accommodationId: string) => {
-    const { error } = await supabase.from('accommodations').delete().eq('id', accommodationId);
-    if (error) return err(error.message);
+    const tripId = findTripIdForRecord(b => b.accommodations.some(a => a.Accommodation_ID === accommodationId));
+    if (!tripId) return ok(null);
+    const bundle = readLocalTripBundle(tripId);
+    writeLocalTripBundle(tripId, { ...bundle, accommodations: bundle.accommodations.filter(a => a.Accommodation_ID !== accommodationId) });
     return ok(null);
   },
 
   // ── Bookings ─────────────────────────────────────────────
   getBookings: async (tripId: string) => {
-    const { data, error } = await supabase
-      .from('bookings')
-      .select('*')
-      .eq('trip_id', tripId)
-      .order('date');
-    if (error) return err(error.message);
-    return ok((data || []).map(rowToBooking));
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const sorted = [...bundle.bookings].sort((a, b) => (a.Date || '').localeCompare(b.Date || ''));
+    return ok(sorted);
   },
 
   createBooking: async (body: Partial<Booking>) => {
-    const { data, error } = await supabase
-      .from('bookings')
-      .insert({
-        trip_id: body.Trip_ID,
-        booking_name: body.Booking_Name || '',
-        booking_type: body.Booking_Type || '',
-        location: body.Location || '',
-        date: body.Date || null,
-        price: Number(body.Price) || 0,
-        attachment: body.Attachment || '',
-      })
-      .select()
-      .single();
-    if (error) return err(error.message);
-    return ok(rowToBooking(data));
+    const tripId = body.Trip_ID || '';
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const ts = nowIso();
+    const booking: Booking = {
+      Booking_ID: newId(),
+      Trip_ID: tripId,
+      Booking_Name: body.Booking_Name || '',
+      Booking_Type: body.Booking_Type || '',
+      Location: body.Location || '',
+      Date: body.Date || '',
+      Price: Number(body.Price) || 0,
+      Attachment: body.Attachment || '',
+      Created_At: ts,
+      Updated_At: ts,
+    };
+    writeLocalTripBundle(tripId, { ...bundle, bookings: [...bundle.bookings, booking] });
+    return ok(booking);
   },
 
   updateBooking: async (bookingId: string, body: Partial<Booking>) => {
-    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (body.Booking_Name !== undefined) updates.booking_name = body.Booking_Name;
-    if (body.Booking_Type !== undefined) updates.booking_type = body.Booking_Type;
-    if (body.Location !== undefined) updates.location = body.Location;
-    if (body.Date !== undefined) updates.date = body.Date || null;
-    if (body.Price !== undefined) updates.price = Number(body.Price) || 0;
-    if (body.Attachment !== undefined) updates.attachment = body.Attachment;
-    const { error } = await supabase.from('bookings').update(updates).eq('id', bookingId);
-    if (error) return err(error.message);
+    const tripId = body.Trip_ID || findTripIdForRecord(b => b.bookings.some(bk => bk.Booking_ID === bookingId));
+    if (!tripId) return err('找不到預訂記錄');
+    const bundle = readLocalTripBundle(tripId);
+    const bookings = bundle.bookings.map(bk => (bk.Booking_ID === bookingId ? { ...bk, ...body, Updated_At: nowIso() } : bk));
+    writeLocalTripBundle(tripId, { ...bundle, bookings });
     return ok(null);
   },
 
   deleteBooking: async (bookingId: string) => {
-    const { error } = await supabase.from('bookings').delete().eq('id', bookingId);
-    if (error) return err(error.message);
+    const tripId = findTripIdForRecord(b => b.bookings.some(bk => bk.Booking_ID === bookingId));
+    if (!tripId) return ok(null);
+    const bundle = readLocalTripBundle(tripId);
+    writeLocalTripBundle(tripId, { ...bundle, bookings: bundle.bookings.filter(bk => bk.Booking_ID !== bookingId) });
     return ok(null);
   },
 
   // ── Itinerary ────────────────────────────────────────────
   getItinerary: async (tripId: string) => {
-    const { data, error } = await supabase
-      .from('itinerary')
-      .select('*')
-      .eq('trip_id', tripId)
-      .order('day_number')
-      .order('sort_order')
-      .order('time');
-    if (error) return err(error.message);
-    return ok((data || []).map(rowToItinerary));
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const sorted = [...bundle.itinerary].sort((a, b) => {
+      const dayDiff = Number(a.Day_Number) - Number(b.Day_Number);
+      if (dayDiff !== 0) return dayDiff;
+      const sortDiff = Number(a.Sort_Order || 0) - Number(b.Sort_Order || 0);
+      if (sortDiff !== 0) return sortDiff;
+      return (a.Time || '').localeCompare(b.Time || '');
+    });
+    return ok(sorted);
   },
 
   createItineraryItem: async (body: Partial<ItineraryItem>) => {
-    const { data, error } = await supabase
-      .from('itinerary')
-      .insert({
-        trip_id: body.Trip_ID,
-        day_number: Number(body.Day_Number) || 1,
-        date: body.Date || null,
-        time: body.Time || '',
-        activity_name: body.Activity_Name || '',
-        activity: body.Activity || '',
-        note: body.Note || '',
-        location: body.Location || '',
-        sort_order: Number(body.Sort_Order) || 0,
-        lat: body.Lat ? Number(body.Lat) : null,
-        lng: body.Lng ? Number(body.Lng) : null,
-      })
-      .select()
-      .single();
-    if (error) return err(error.message);
-    return ok(rowToItinerary(data));
+    const tripId = body.Trip_ID || '';
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const ts = nowIso();
+    const item: ItineraryItem = {
+      Itinerary_ID: newId(),
+      Trip_ID: tripId,
+      Day_Number: Number(body.Day_Number) || 1,
+      Date: body.Date || '',
+      Time: body.Time || '',
+      Activity_Name: body.Activity_Name || '',
+      Activity: body.Activity || '',
+      Note: body.Note || '',
+      Location: body.Location || '',
+      Sort_Order: Number(body.Sort_Order) || 0,
+      Lat: body.Lat !== undefined && body.Lat !== '' ? body.Lat : undefined,
+      Lng: body.Lng !== undefined && body.Lng !== '' ? body.Lng : undefined,
+      Created_At: ts,
+      Updated_At: ts,
+    };
+    writeLocalTripBundle(tripId, { ...bundle, itinerary: [...bundle.itinerary, item] });
+    return ok(item);
   },
 
   updateItineraryItem: async (itineraryId: string, body: Partial<ItineraryItem>) => {
-    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (body.Day_Number !== undefined) updates.day_number = Number(body.Day_Number);
-    if (body.Date !== undefined) updates.date = body.Date || null;
-    if (body.Time !== undefined) updates.time = body.Time;
-    if (body.Activity_Name !== undefined) updates.activity_name = body.Activity_Name;
-    if (body.Activity !== undefined) updates.activity = body.Activity;
-    if (body.Note !== undefined) updates.note = body.Note;
-    if (body.Location !== undefined) updates.location = body.Location;
-    if (body.Sort_Order !== undefined) updates.sort_order = Number(body.Sort_Order);
-    if (body.Lat !== undefined) updates.lat = body.Lat ? Number(body.Lat) : null;
-    if (body.Lng !== undefined) updates.lng = body.Lng ? Number(body.Lng) : null;
-    const { error } = await supabase.from('itinerary').update(updates).eq('id', itineraryId);
-    if (error) return err(error.message);
+    const tripId = body.Trip_ID || findTripIdForRecord(b => b.itinerary.some(i => i.Itinerary_ID === itineraryId));
+    if (!tripId) return err('找不到行程項目');
+    const bundle = readLocalTripBundle(tripId);
+    const itinerary = bundle.itinerary.map(item =>
+      item.Itinerary_ID === itineraryId ? { ...item, ...body, Updated_At: nowIso() } : item
+    );
+    writeLocalTripBundle(tripId, { ...bundle, itinerary });
     return ok(null);
   },
 
   deleteItineraryItem: async (itineraryId: string) => {
-    const { error } = await supabase.from('itinerary').delete().eq('id', itineraryId);
-    if (error) return err(error.message);
+    const tripId = findTripIdForRecord(b => b.itinerary.some(i => i.Itinerary_ID === itineraryId));
+    if (!tripId) return ok(null);
+    const bundle = readLocalTripBundle(tripId);
+    writeLocalTripBundle(tripId, { ...bundle, itinerary: bundle.itinerary.filter(i => i.Itinerary_ID !== itineraryId) });
     return ok(null);
   },
 
   reorderItinerary: async (items: Array<{ Itinerary_ID: string; Sort_Order: number }>) => {
-    const updates = items.map(item =>
-      supabase.from('itinerary').update({ sort_order: item.Sort_Order }).eq('id', item.Itinerary_ID)
+    if (items.length === 0) return ok(null);
+    const firstId = items[0].Itinerary_ID;
+    const tripId = findTripIdForRecord(b => b.itinerary.some(i => i.Itinerary_ID === firstId));
+    if (!tripId) return ok(null);
+    const bundle = readLocalTripBundle(tripId);
+    const orderMap = new Map(items.map(i => [i.Itinerary_ID, i.Sort_Order]));
+    const itinerary = bundle.itinerary.map(item =>
+      orderMap.has(item.Itinerary_ID)
+        ? { ...item, Sort_Order: orderMap.get(item.Itinerary_ID)!, Updated_At: nowIso() }
+        : item
     );
-    await Promise.all(updates);
+    writeLocalTripBundle(tripId, { ...bundle, itinerary });
     return ok(null);
   },
 
   copyDayItinerary: async (body: { Trip_ID: string; fromDay: number; toDay: number; fromDate?: string; toDate?: string }) => {
-    const { data: sourceItems, error } = await supabase
-      .from('itinerary')
-      .select('*')
-      .eq('trip_id', body.Trip_ID)
-      .eq('day_number', body.fromDay);
-    if (error) return err(error.message);
-
-    const newItems = (sourceItems || []).map(item => ({
-      trip_id: body.Trip_ID,
-      day_number: body.toDay,
-      date: body.toDate || null,
-      time: item.time,
-      activity: item.activity,
-      location: item.location || '',
-      sort_order: item.sort_order,
-      lat: item.lat,
-      lng: item.lng,
+    const bundle = await ensureTripBundleLoaded(body.Trip_ID);
+    const sourceItems = bundle.itinerary.filter(i => Number(i.Day_Number) === Number(body.fromDay));
+    if (sourceItems.length === 0) return ok([]);
+    const ts = nowIso();
+    const copied: ItineraryItem[] = sourceItems.map(item => ({
+      ...item,
+      Itinerary_ID: newId(),
+      Day_Number: body.toDay,
+      Date: body.toDate || '',
+      Created_At: ts,
+      Updated_At: ts,
     }));
-
-    if (newItems.length === 0) return ok([]);
-    const { data: inserted, error: insertError } = await supabase.from('itinerary').insert(newItems).select();
-    if (insertError) return err(insertError.message);
-    return ok((inserted || []).map(rowToItinerary));
+    writeLocalTripBundle(body.Trip_ID, { ...bundle, itinerary: [...bundle.itinerary, ...copied] });
+    return ok(copied);
   },
 
   // ── Alternative Itinerary ────────────────────────────────
   getAlternatives: async (tripId: string) => {
-    const { data, error } = await supabase
-      .from('itinerary_alternatives')
-      .select('*')
-      .eq('trip_id', tripId)
-      .order('day_number')
-      .order('created_at');
-    if (error) return err(error.message);
-    return ok((data || []).map((r: Record<string, unknown>) => ({
-      Alt_ID: r.id as string,
-      Trip_ID: r.trip_id as string,
-      Day_Number: r.day_number as number,
-      Time: (r.time as string) || '',
-      Activity: (r.activity as string) || '',
-      Activity_Name: (r.activity_name as string) || '',
-      Note: (r.note as string) || '',
-      Location: (r.location_name as string) || '',
-      Lat: r.lat as number | undefined,
-      Lng: r.lng as number | undefined,
-      Created_At: (r.created_at as string) || '',
-    } as ItineraryAlternative)));
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const sorted = [...bundle.alternatives].sort((a, b) => Number(a.Day_Number) - Number(b.Day_Number));
+    return ok(sorted);
   },
 
   createAlternative: async (body: Partial<ItineraryAlternative>) => {
-    const { data, error } = await supabase
-      .from('itinerary_alternatives')
-      .insert({
-        trip_id: body.Trip_ID,
-        day_number: Number(body.Day_Number) || 1,
-        time: body.Time || '',
-        activity: body.Activity || '',
-        activity_name: body.Activity_Name || '',
-        note: body.Note || '',
-        location_name: body.Location || '',
-        lat: body.Lat ? Number(body.Lat) : null,
-        lng: body.Lng ? Number(body.Lng) : null,
-      })
-      .select()
-      .single();
-    if (error) return err(error.message);
-    return ok({
-      Alt_ID: data.id as string,
-      Trip_ID: data.trip_id as string,
-      Day_Number: data.day_number as number,
-      Time: (data.time as string) || '',
-      Activity: (data.activity as string) || '',
-      Activity_Name: (data.activity_name as string) || '',
-      Note: (data.note as string) || '',
-      Location: (data.location_name as string) || '',
-      Lat: data.lat as number | undefined,
-      Lng: data.lng as number | undefined,
-      Created_At: (data.created_at as string) || '',
-    } as ItineraryAlternative);
+    const tripId = body.Trip_ID || '';
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const alt: ItineraryAlternative = {
+      Alt_ID: newId(),
+      Trip_ID: tripId,
+      Day_Number: Number(body.Day_Number) || 1,
+      Time: body.Time || '',
+      Activity: body.Activity || '',
+      Activity_Name: body.Activity_Name || '',
+      Note: body.Note || '',
+      Location: body.Location || '',
+      Lat: body.Lat,
+      Lng: body.Lng,
+      Created_At: nowIso(),
+    };
+    writeLocalTripBundle(tripId, { ...bundle, alternatives: [...bundle.alternatives, alt] });
+    return ok(alt);
   },
 
   updateAlternative: async (altId: string, body: Partial<ItineraryAlternative>) => {
-    const updates: Record<string, unknown> = {};
-    if (body.Time !== undefined) updates.time = body.Time;
-    if (body.Activity !== undefined) updates.activity = body.Activity;
-    if (body.Activity_Name !== undefined) updates.activity_name = body.Activity_Name;
-    if (body.Note !== undefined) updates.note = body.Note;
-    if (body.Location !== undefined) updates.location_name = body.Location;
-    if (body.Lat !== undefined) updates.lat = body.Lat ? Number(body.Lat) : null;
-    if (body.Lng !== undefined) updates.lng = body.Lng ? Number(body.Lng) : null;
-    const { error } = await supabase.from('itinerary_alternatives').update(updates).eq('id', altId);
-    if (error) return err(error.message);
+    const tripId = body.Trip_ID || findTripIdForRecord(b => b.alternatives.some(a => a.Alt_ID === altId));
+    if (!tripId) return err('找不到備選景點');
+    const bundle = readLocalTripBundle(tripId);
+    const alternatives = bundle.alternatives.map(a => (a.Alt_ID === altId ? { ...a, ...body } : a));
+    writeLocalTripBundle(tripId, { ...bundle, alternatives });
     return ok(null);
   },
 
   deleteAlternative: async (altId: string) => {
-    const { error } = await supabase.from('itinerary_alternatives').delete().eq('id', altId);
-    if (error) return err(error.message);
+    const tripId = findTripIdForRecord(b => b.alternatives.some(a => a.Alt_ID === altId));
+    if (!tripId) return ok(null);
+    const bundle = readLocalTripBundle(tripId);
+    writeLocalTripBundle(tripId, { ...bundle, alternatives: bundle.alternatives.filter(a => a.Alt_ID !== altId) });
     return ok(null);
   },
 
   // ── Day Accommodations ───────────────────────────────────
   getDayAccommodations: async (tripId: string) => {
-    const { data, error } = await supabase
-      .from('day_accommodations')
-      .select('*')
-      .eq('trip_id', tripId);
-    if (error) return err(error.message);
-    return ok((data || []).map(r => ({
-      Day_Accommodation_ID: r.id as string,
-      Trip_ID: r.trip_id as string,
-      Day_Number: r.day_number as number,
-      Date: '',
-      // Use expense_id (new) or fall back to accommodation_id (legacy)
-      Accommodation_ID: (r.expense_id as string) || (r.accommodation_id as string) || '',
-      Created_At: (r.created_at as string) || '',
-      Updated_At: (r.created_at as string) || '',
-    } as DayAccommodation)));
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const sorted = [...bundle.dayAccommodations].sort((a, b) => Number(a.Day_Number) - Number(b.Day_Number));
+    return ok(sorted);
   },
 
   setDayAccommodation: async (body: Partial<DayAccommodation>) => {
-    // Upsert: delete existing for this day then insert
-    await supabase
-      .from('day_accommodations')
-      .delete()
-      .eq('trip_id', body.Trip_ID!)
-      .eq('day_number', body.Day_Number!);
-
+    const tripId = body.Trip_ID || '';
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const dayNumber = Number(body.Day_Number);
+    const filtered = bundle.dayAccommodations.filter(da => Number(da.Day_Number) !== dayNumber);
     if (body.Accommodation_ID) {
-      const { error } = await supabase.from('day_accommodations').insert({
-        trip_id: body.Trip_ID,
-        day_number: body.Day_Number,
-        expense_id: body.Accommodation_ID,  // Store as expense_id (references expenses table)
+      const ts = nowIso();
+      filtered.push({
+        Day_Accommodation_ID: newId(),
+        Trip_ID: tripId,
+        Day_Number: dayNumber,
+        Date: body.Date || '',
+        Accommodation_ID: body.Accommodation_ID,
+        Created_At: ts,
+        Updated_At: ts,
       });
-      if (error) return err(error.message);
     }
+    writeLocalTripBundle(tripId, { ...bundle, dayAccommodations: filtered });
     return ok(null);
   },
 
   deleteDayAccommodation: async (dayAccommodationId: string) => {
-    const { error } = await supabase.from('day_accommodations').delete().eq('id', dayAccommodationId);
-    if (error) return err(error.message);
+    const tripId = findTripIdForRecord(b => b.dayAccommodations.some(da => da.Day_Accommodation_ID === dayAccommodationId));
+    if (!tripId) return ok(null);
+    const bundle = readLocalTripBundle(tripId);
+    writeLocalTripBundle(tripId, {
+      ...bundle,
+      dayAccommodations: bundle.dayAccommodations.filter(da => da.Day_Accommodation_ID !== dayAccommodationId),
+    });
     return ok(null);
   },
 
   // ── Expenses ─────────────────────────────────────────────
   getExpenses: async (tripId: string) => {
-    // Fetch expenses with their expense_details (JSONB sub-details)
-    const { data, error } = await supabase
-      .from('expenses')
-      .select('*, expense_details(*)')
-      .eq('trip_id', tripId)
-      .order('date')
-      .order('sort_order', { ascending: true, nullsFirst: false })
-      .order('created_at');
-    if (error) return err(error.message);
-
-    return ok((data || []).map((r: any) => {
-      const base = rowToExpense(r);
-      // expense_details has UNIQUE(expense_id) so PostgREST returns it as a single object (not array)
-      // Normalize: handle both object and array forms defensively
-      const rawDetail = r.expense_details;
-      const detailsArr: any[] = rawDetail
-        ? (Array.isArray(rawDetail) ? rawDetail : [rawDetail])
-        : [];
-      detailsArr.forEach((d: any) => {
-        if (!d) return;
-        const dd = d.detail_data || {};
-        if (d.detail_type === 'flight') {
-          if (dd.flight_no !== undefined) base.Flight_No = dd.flight_no || '';
-          if (dd.airline !== undefined) base.Airline = dd.airline || '';
-          if (dd.departure_location !== undefined) base.Departure_Location = dd.departure_location || '';
-          if (dd.arrival_location !== undefined) base.Arrival_Location = dd.arrival_location || '';
-          if (dd.flight_date !== undefined) base.Flight_Date = dd.flight_date || '';
-          if (dd.departure_time !== undefined) base.Departure_Time = dd.departure_time || '';
-          if (dd.landing_time !== undefined) base.Landing_Time = dd.landing_time || '';
-          if (dd.arrival_date !== undefined) base.Arrival_Date = dd.arrival_date || '';
-          if (dd.arrival_time !== undefined) base.Arrival_Time = dd.arrival_time || '';
-          if (dd.return_landing_time !== undefined) base.Return_Landing_Time = dd.return_landing_time || '';
-          if (dd.flight_status !== undefined) base.Flight_Status = dd.flight_status || '';
-          base.Flight_Segments = normalizeFlightSegments(dd);
-        } else if (d.detail_type === 'accommodation') {
-          if (dd.accommodation_name !== undefined) base.Accommodation_Name = dd.accommodation_name || '';
-          if (dd.accommodation_address !== undefined) base.Accommodation_Address = dd.accommodation_address || '';
-          if (dd.check_in_date !== undefined) base.Check_In_Date = dd.check_in_date || '';
-          if (dd.check_out_date !== undefined) base.Check_Out_Date = dd.check_out_date || '';
-        } else if (d.detail_type === 'rail') {
-          if (dd.rail_start_date !== undefined) base.Rail_Start_Date = dd.rail_start_date || '';
-          if (dd.rail_end_date !== undefined) base.Rail_End_Date = dd.rail_end_date || '';
-          if (dd.rail_order_no !== undefined) base.Rail_Order_No = dd.rail_order_no || '';
-          if (dd.rail_platform !== undefined) base.Rail_Platform = dd.rail_platform || '';
-        } else if (d.detail_type === 'rental_car') {
-          if (dd.rental_pickup_date !== undefined) base.Rental_Pickup_Date = dd.rental_pickup_date || '';
-          if (dd.rental_return_date !== undefined) base.Rental_Return_Date = dd.rental_return_date || '';
-        } else if (d.detail_type === 'insurance') {
-          if (dd.insurance_start_date !== undefined) base.Insurance_Start_Date = dd.insurance_start_date || '';
-          if (dd.insurance_end_date !== undefined) base.Insurance_End_Date = dd.insurance_end_date || '';
-        }
-      });
-      return base;
-    }));
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const sorted = [...bundle.expenses].sort((a, b) => (a.Date || '').localeCompare(b.Date || ''));
+    return ok(sorted);
   },
 
-  createExpense: async (body: Partial<Expense>) => {
-    const tripRes = await api.getTripById(body.Trip_ID!);
-    const baseCurrency = (tripRes.success && (tripRes as { success: true; data: Trip }).data?.Base_Currency) || 'HKD';
-    let exchangeRate = 1;
-    let baseAmount = Number(body.Original_Amount) || 0;
-    if (body.Currency && body.Currency !== baseCurrency) {
-      exchangeRate = await fetchExchangeRate(body.Currency, baseCurrency);
-      baseAmount = Math.round(baseAmount * exchangeRate * 100) / 100;
+  createExpense: async (body: Partial<Expense>): Promise<ApiResult<Expense>> => {
+    const tripId = body.Trip_ID || '';
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const index = readLocalIndex();
+    const trip = index.trips.find(t => t.Trip_ID === tripId);
+    const baseCurrency = trip?.Base_Currency || 'HKD';
+
+    let rate = Number(body.Exchange_Rate) || 1;
+    const origAmount = Number(body.Original_Amount) || 0;
+    const cur = (body.Currency || baseCurrency).toUpperCase();
+    if (cur === baseCurrency.toUpperCase()) {
+      rate = 1;
+    } else if (!body.Exchange_Rate || rate === 1) {
+      const fetched = await fetchExchangeRate(cur, baseCurrency);
+      if (fetched) rate = fetched;
     }
+    const baseAmount = Math.round(origAmount * rate * 100) / 100;
+    const flightSegments = normalizeFlightSegments(body as Record<string, unknown>);
+    const firstSeg = flightSegments[0];
+    const ts = nowIso();
 
-    const { data, error } = await supabase
-      .from('expenses')
-      .insert({
-        trip_id: body.Trip_ID,
-        date: body.Date || null,
-        main_category: body.Main_Category || '',
-        sub_category: body.Sub_Category || '',
-        note: body.Note || '',
-        original_amount: Number(body.Original_Amount) || 0,
-        currency: body.Currency || baseCurrency,
-        exchange_rate: exchangeRate,
-        base_amount: baseAmount,
-        payer: body.Payer || '',
-        payer_id: body.Payer_ID || null,
-        splitters: body.Splitters || '',
-        splitter_ids: body.Splitter_IDs || [],
-        is_settled: false,
-        is_booking: body.Is_Booking || false,
-      })
-      .select()
-      .single();
-    if (error) return err(error.message);
-
-    // Also insert into expense_details for structured sub-category data
-    const expenseId = data.id as string;
-    const mainCat = (body.Main_Category || '').toLowerCase();
-    const subCat = (body.Sub_Category || '').toLowerCase();
-    const isFlightCat = mainCat.includes('機票') || subCat.includes('機票') || subCat.includes('flight');
-    const isAccomCat = mainCat.includes('住宿') || subCat.includes('之容') || subCat.includes('酒店') || subCat.includes('民宿') || subCat.includes('airbnb') || subCat.includes('accommodation');
-    const isRailCat = subCat.includes('鐵路') || subCat.includes('rail') || subCat.includes('火車');
-    const isRentalCarCat = mainCat.includes('交通') && (subCat.includes('租賃汽車') || subCat.includes('租車') || subCat.includes('rental'));
-    const isInsuranceCat = mainCat.includes('保險') || subCat.includes('保險') || mainCat.includes('insurance') || subCat.includes('insurance');
-
-    if (isFlightCat && (body.Flight_No || body.Airline || body.Departure_Location)) {
-      await supabase.from('expense_details').insert({
-        expense_id: expenseId,
-        detail_type: 'flight',
-        detail_data: {
-          flight_no: body.Flight_No || '',
-          airline: body.Airline || '',
-          departure_location: body.Departure_Location || '',
-          arrival_location: body.Arrival_Location || '',
-          flight_date: body.Flight_Date || '',
-          departure_time: body.Departure_Time || '',
-          landing_time: body.Landing_Time || '',
-          arrival_date: body.Arrival_Date || '',
-          arrival_time: body.Arrival_Time || '',
-          return_landing_time: body.Return_Landing_Time || '',
-          flight_status: body.Flight_Status || '',
-          segments: body.Flight_Segments || [],
-        },
-      });
-    } else if (isAccomCat && (body.Accommodation_Name || body.Accommodation_Address || body.Check_In_Date)) {
-      await supabase.from('expense_details').insert({
-        expense_id: expenseId,
-        detail_type: 'accommodation',
-        detail_data: {
-          accommodation_name: body.Accommodation_Name || '',
-          accommodation_address: body.Accommodation_Address || '',
-          check_in_date: body.Check_In_Date || '',
-          check_out_date: body.Check_Out_Date || '',
-        },
-      });
-    } else if (isRailCat && (body.Rail_Order_No || body.Rail_Start_Date)) {
-      await supabase.from('expense_details').insert({
-        expense_id: expenseId,
-        detail_type: 'rail',
-        detail_data: {
-          rail_start_date: body.Rail_Start_Date || '',
-          rail_end_date: body.Rail_End_Date || '',
-          rail_order_no: body.Rail_Order_No || '',
-          rail_platform: body.Rail_Platform || '',
-        },
-      });
-    } else if (isRentalCarCat && (body.Rental_Pickup_Date || body.Rental_Return_Date)) {
-      await supabase.from('expense_details').insert({
-        expense_id: expenseId,
-        detail_type: 'rental_car',
-        detail_data: {
-          rental_pickup_date: body.Rental_Pickup_Date || '',
-          rental_return_date: body.Rental_Return_Date || '',
-        },
-      });
-    } else if (isInsuranceCat && (body.Insurance_Start_Date || body.Insurance_End_Date)) {
-      await supabase.from('expense_details').insert({
-        expense_id: expenseId,
-        detail_type: 'insurance',
-        detail_data: {
-          insurance_start_date: body.Insurance_Start_Date || '',
-          insurance_end_date: body.Insurance_End_Date || '',
-        },
-      });
-    }
-
-    return ok(rowToExpense(data));
+    const expense: Expense = {
+      Expense_ID: newId(),
+      Trip_ID: tripId,
+      Date: body.Date || '',
+      Main_Category: body.Main_Category || '',
+      Sub_Category: body.Sub_Category || '',
+      Note: body.Note || '',
+      Original_Amount: origAmount,
+      Currency: cur,
+      Exchange_Rate: rate,
+      Base_Amount: baseAmount,
+      Payer: body.Payer || '',
+      Payer_ID: body.Payer_ID ?? null,
+      Splitters: body.Splitters || '',
+      Splitter_IDs: body.Splitter_IDs || [],
+      Is_Settled: body.Is_Settled === true || String(body.Is_Settled).toUpperCase() === 'TRUE',
+      Is_Booking: Boolean(body.Is_Booking),
+      Flight_No: body.Flight_No || firstSeg?.flightNo || '',
+      Airline: body.Airline || '',
+      Departure_Location: body.Departure_Location || '',
+      Arrival_Location: body.Arrival_Location || '',
+      Flight_Date: body.Flight_Date || firstSeg?.date || '',
+      Departure_Time: body.Departure_Time || firstSeg?.departureTime || '',
+      Landing_Time: body.Landing_Time || '',
+      Arrival_Date: body.Arrival_Date || firstSeg?.arrivalDate || '',
+      Arrival_Time: body.Arrival_Time || firstSeg?.arrivalTime || '',
+      Return_Landing_Time: body.Return_Landing_Time || '',
+      Flight_Status: body.Flight_Status || '',
+      Flight_Segments: flightSegments,
+      Accommodation_Name: body.Accommodation_Name || '',
+      Accommodation_Address: body.Accommodation_Address || '',
+      Check_In_Date: body.Check_In_Date || '',
+      Check_Out_Date: body.Check_Out_Date || '',
+      Rail_Start_Date: body.Rail_Start_Date || '',
+      Rail_End_Date: body.Rail_End_Date || '',
+      Rail_Order_No: body.Rail_Order_No || '',
+      Rail_Platform: body.Rail_Platform || '',
+      Rental_Pickup_Date: body.Rental_Pickup_Date || '',
+      Rental_Return_Date: body.Rental_Return_Date || '',
+      Insurance_Start_Date: body.Insurance_Start_Date || '',
+      Insurance_End_Date: body.Insurance_End_Date || '',
+      Created_At: ts,
+      Updated_At: ts,
+    };
+    writeLocalTripBundle(tripId, { ...bundle, expenses: [...bundle.expenses, expense] });
+    return ok(expense);
   },
 
-  updateExpense: async (expenseId: string, body: Partial<Expense>) => {
-    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (body.Date !== undefined) updates.date = body.Date || null;
-    if (body.Main_Category !== undefined) updates.main_category = body.Main_Category;
-    if (body.Sub_Category !== undefined) updates.sub_category = body.Sub_Category;
-    if (body.Note !== undefined) updates.note = body.Note;
-    if (body.Payer !== undefined) updates.payer = body.Payer;
-    if (body.Payer_ID !== undefined) updates.payer_id = body.Payer_ID;
-    if (body.Splitters !== undefined) updates.splitters = body.Splitters;
-    if (body.Splitter_IDs !== undefined) updates.splitter_ids = body.Splitter_IDs;
-    if (body.Is_Settled !== undefined) {
-      updates.is_settled = body.Is_Settled === true || String(body.Is_Settled).toUpperCase() === 'TRUE';
-    }
-    if (body.Is_Booking !== undefined) updates.is_booking = body.Is_Booking;
+  updateExpense: async (expenseId: string, body: Partial<Expense>): Promise<ApiResult<null>> => {
+    const tripId = body.Trip_ID || findTripIdForRecord(b => b.expenses.some(e => e.Expense_ID === expenseId));
+    if (!tripId) return err('找不到支出記錄');
+    const bundle = readLocalTripBundle(tripId);
+    const index = readLocalIndex();
+    const trip = index.trips.find(t => t.Trip_ID === tripId);
+    const baseCurrency = trip?.Base_Currency || 'HKD';
 
-    // Recalculate base amount if amount or currency changed
-    if (body.Original_Amount !== undefined || body.Currency !== undefined || body.Exchange_Rate !== undefined) {
-      const { data: existing } = await supabase.from('expenses').select('*').eq('id', expenseId).single();
-      const currency = body.Currency || (existing?.currency as string) || 'HKD';
-      const amount = Number(body.Original_Amount ?? existing?.original_amount) || 0;
-      const { data: tripData } = await supabase
-        .from('trips')
-        .select('base_currency')
-        .eq('id', existing?.trip_id as string)
-        .single();
-      const baseCurrency = (tripData?.base_currency as string) || 'HKD';
-      let exchangeRate = 1;
-      let baseAmount = amount;
-      if (currency !== baseCurrency) {
-        // Use user-provided exchange rate if explicitly set; otherwise auto-fetch
-        if (body.Exchange_Rate !== undefined && body.Exchange_Rate !== null && Number(body.Exchange_Rate) > 0) {
-          exchangeRate = Number(body.Exchange_Rate);
-        } else {
-          exchangeRate = await fetchExchangeRate(currency, baseCurrency);
-        }
-        baseAmount = Math.round(amount * exchangeRate * 100) / 100;
+    const expenses = bundle.expenses.map(existing => {
+      if (existing.Expense_ID !== expenseId) return existing;
+      const merged: Expense = { ...existing, ...body, Updated_At: nowIso() };
+      const cur = String(merged.Currency || baseCurrency).toUpperCase();
+      const rate = cur === baseCurrency.toUpperCase() ? 1 : (Number(merged.Exchange_Rate) || 1);
+      const orig = Number(merged.Original_Amount) || 0;
+      merged.Currency = cur;
+      merged.Exchange_Rate = rate;
+      merged.Base_Amount = Math.round(orig * rate * 100) / 100;
+      if (body.Is_Settled !== undefined) {
+        merged.Is_Settled = body.Is_Settled === true || String(body.Is_Settled).toUpperCase() === 'TRUE';
       }
-      updates.original_amount = amount;
-      updates.currency = currency;
-      updates.exchange_rate = exchangeRate;
-      updates.base_amount = baseAmount;
-    }
-
-    const { error } = await supabase.from('expenses').update(updates).eq('id', expenseId);
-    if (error) return err(error.message);
-
-    // Also update expense_details JSONB if flight/accommodation/rail fields are present
-    const hasFlightFields = body.Flight_No !== undefined || body.Airline !== undefined ||
-      body.Departure_Location !== undefined || body.Arrival_Location !== undefined ||
-      body.Flight_Date !== undefined || body.Departure_Time !== undefined ||
-      body.Landing_Time !== undefined || body.Arrival_Date !== undefined ||
-      body.Arrival_Time !== undefined || body.Return_Landing_Time !== undefined ||
-      body.Flight_Status !== undefined || body.Flight_Segments !== undefined;
-    const hasAccomFields = body.Accommodation_Name !== undefined || body.Accommodation_Address !== undefined ||
-      body.Check_In_Date !== undefined || body.Check_Out_Date !== undefined;
-    const hasRailFields = body.Rail_Start_Date !== undefined || body.Rail_End_Date !== undefined ||
-      body.Rail_Order_No !== undefined || body.Rail_Platform !== undefined;
-    const hasRentalCarFields = body.Rental_Pickup_Date !== undefined || body.Rental_Return_Date !== undefined;
-    const hasInsuranceFields = body.Insurance_Start_Date !== undefined || body.Insurance_End_Date !== undefined;
-
-    if (hasFlightFields) {
-      // Check if flight detail record exists
-      const { data: existingDetail } = await supabase
-        .from('expense_details')
-        .select('id, detail_data')
-        .eq('expense_id', expenseId)
-        .eq('detail_type', 'flight')
-        .single();
-      const newData: Record<string, unknown> = { ...(existingDetail?.detail_data as Record<string, unknown> || {}) };
-      if (body.Flight_No !== undefined) newData.flight_no = body.Flight_No;
-      if (body.Airline !== undefined) newData.airline = body.Airline;
-      if (body.Departure_Location !== undefined) newData.departure_location = body.Departure_Location;
-      if (body.Arrival_Location !== undefined) newData.arrival_location = body.Arrival_Location;
-      if (body.Flight_Date !== undefined) newData.flight_date = body.Flight_Date;
-      if (body.Departure_Time !== undefined) newData.departure_time = body.Departure_Time;
-      if (body.Landing_Time !== undefined) newData.landing_time = body.Landing_Time;
-      if (body.Arrival_Date !== undefined) newData.arrival_date = body.Arrival_Date;
-      if (body.Arrival_Time !== undefined) newData.arrival_time = body.Arrival_Time;
-      if (body.Return_Landing_Time !== undefined) newData.return_landing_time = body.Return_Landing_Time;
-      if (body.Flight_Status !== undefined) newData.flight_status = body.Flight_Status;
-      if (body.Flight_Segments !== undefined) newData.segments = body.Flight_Segments;
-      if (existingDetail) {
-        await supabase.from('expense_details').update({ detail_data: newData }).eq('id', existingDetail.id);
-      } else {
-        await supabase.from('expense_details').insert({ expense_id: expenseId, detail_type: 'flight', detail_data: newData });
+      if (body.Flight_Segments !== undefined) {
+        merged.Flight_Segments = normalizeFlightSegments(merged as unknown as Record<string, unknown>);
       }
-    }
-
-    if (hasAccomFields) {
-      const { data: existingDetail } = await supabase
-        .from('expense_details')
-        .select('id, detail_data')
-        .eq('expense_id', expenseId)
-        .eq('detail_type', 'accommodation')
-        .single();
-      const newData: Record<string, unknown> = { ...(existingDetail?.detail_data as Record<string, unknown> || {}) };
-      if (body.Accommodation_Name !== undefined) newData.accommodation_name = body.Accommodation_Name;
-      if (body.Accommodation_Address !== undefined) newData.accommodation_address = body.Accommodation_Address;
-      if (body.Check_In_Date !== undefined) newData.check_in_date = body.Check_In_Date;
-      if (body.Check_Out_Date !== undefined) newData.check_out_date = body.Check_Out_Date;
-      if (existingDetail) {
-        await supabase.from('expense_details').update({ detail_data: newData }).eq('id', existingDetail.id);
-      } else {
-        await supabase.from('expense_details').insert({ expense_id: expenseId, detail_type: 'accommodation', detail_data: newData });
-      }
-    }
-
-    if (hasRailFields) {
-      const { data: existingDetail } = await supabase
-        .from('expense_details')
-        .select('id, detail_data')
-        .eq('expense_id', expenseId)
-        .eq('detail_type', 'rail')
-        .single();
-      const newData: Record<string, unknown> = { ...(existingDetail?.detail_data as Record<string, unknown> || {}) };
-      if (body.Rail_Start_Date !== undefined) newData.rail_start_date = body.Rail_Start_Date;
-      if (body.Rail_End_Date !== undefined) newData.rail_end_date = body.Rail_End_Date;
-      if (body.Rail_Order_No !== undefined) newData.rail_order_no = body.Rail_Order_No;
-      if (body.Rail_Platform !== undefined) newData.rail_platform = body.Rail_Platform;
-      if (existingDetail) {
-        await supabase.from('expense_details').update({ detail_data: newData }).eq('id', existingDetail.id);
-      } else {
-        await supabase.from('expense_details').insert({ expense_id: expenseId, detail_type: 'rail', detail_data: newData });
-      }
-    }
-
-    if (hasRentalCarFields) {
-      const { data: existingDetail } = await supabase
-        .from('expense_details')
-        .select('id, detail_data')
-        .eq('expense_id', expenseId)
-        .eq('detail_type', 'rental_car')
-        .single();
-      const newData: Record<string, unknown> = { ...(existingDetail?.detail_data as Record<string, unknown> || {}) };
-      if (body.Rental_Pickup_Date !== undefined) newData.rental_pickup_date = body.Rental_Pickup_Date;
-      if (body.Rental_Return_Date !== undefined) newData.rental_return_date = body.Rental_Return_Date;
-      if (existingDetail) {
-        await supabase.from('expense_details').update({ detail_data: newData }).eq('id', existingDetail.id);
-      } else {
-        await supabase.from('expense_details').insert({ expense_id: expenseId, detail_type: 'rental_car', detail_data: newData });
-      }
-    }
-
-    if (hasInsuranceFields) {
-      const { data: existingDetail } = await supabase
-        .from('expense_details')
-        .select('id, detail_data')
-        .eq('expense_id', expenseId)
-        .eq('detail_type', 'insurance')
-        .single();
-      const newData: Record<string, unknown> = { ...(existingDetail?.detail_data as Record<string, unknown> || {}) };
-      if (body.Insurance_Start_Date !== undefined) newData.insurance_start_date = body.Insurance_Start_Date;
-      if (body.Insurance_End_Date !== undefined) newData.insurance_end_date = body.Insurance_End_Date;
-      if (existingDetail) {
-        await supabase.from('expense_details').update({ detail_data: newData }).eq('id', existingDetail.id);
-      } else {
-        await supabase.from('expense_details').insert({ expense_id: expenseId, detail_type: 'insurance', detail_data: newData });
-      }
-    }
-
+      return merged;
+    });
+    writeLocalTripBundle(tripId, { ...bundle, expenses });
     return ok(null);
   },
 
   deleteExpense: async (expenseId: string) => {
-    const { error } = await supabase.from('expenses').delete().eq('id', expenseId);
-    if (error) return err(error.message);
+    const tripId = findTripIdForRecord(b => b.expenses.some(e => e.Expense_ID === expenseId));
+    if (!tripId) return ok(null);
+    const bundle = readLocalTripBundle(tripId);
+    writeLocalTripBundle(tripId, { ...bundle, expenses: bundle.expenses.filter(e => e.Expense_ID !== expenseId) });
     return ok(null);
   },
 
@@ -1137,7 +630,7 @@ export const api = {
       api.getTripMembers(tripId),
       api.getTripById(tripId),
     ]);
-    if (!expRes.success) return err((expRes as { success: false; error: string }).error);
+    if (!expRes.success) return err(expRes.error);
 
     const trip = tripRes.success ? (tripRes as { success: true; data: Trip }).data : null;
     const baseCurrency = trip?.Base_Currency || 'HKD';
@@ -1153,7 +646,6 @@ export const api = {
       ...(trip?.Traveler_Names || []),
     ].map(name => String(name).trim()).filter(Boolean);
     const members = Array.from(new Set(memberNames));
-    // Build UUID→display_name map for accurate settlement (avoids name collision)
     const memberIdToName: Record<string, string> = {};
     tripMembers.forEach(m => {
       if (m.Member_ID) memberIdToName[m.Member_ID] = m.Member_Name || '';
@@ -1183,13 +675,8 @@ export const api = {
 
   // ── Categories ───────────────────────────────────────────
   getCategories: async () => {
-    const { data, error } = await supabase
-      .from('categories')
-      .select('*')
-      .eq('is_active', true)
-      .order('sort_order');
-    if (error) return err(error.message);
-    return ok((data || []).map(rowToCategory));
+    const index = await ensureIndexLoaded();
+    return ok(index.categories.filter(c => String(c.Is_Active).toUpperCase() === 'TRUE'));
   },
 
   createCategory: async (body: Partial<Category>) => {
@@ -1197,291 +684,162 @@ export const api = {
     const subCategory = (body.Sub_Category || '').trim();
     if (!mainCategory || !subCategory) return err('請填寫主分類和子分類');
 
-    const { data, error } = await supabase
-      .from('categories')
-      .insert({
-        // `name` is a legacy-required display column. Keep it synchronized
-        // with the subcategory name used throughout the current UI.
-        name: subCategory,
-        main_category: mainCategory,
-        sub_category: subCategory,
-        is_active: true,
-      })
-      .select()
-      .single();
-    if (error) return err(error.message);
-    return ok(rowToCategory(data));
+    const index = await ensureIndexLoaded();
+    const ts = nowIso();
+    const cat: Category = {
+      Category_ID: newId(),
+      Main_Category: mainCategory,
+      Sub_Category: subCategory,
+      Is_Active: 'TRUE',
+      Created_At: ts,
+      Updated_At: ts,
+    };
+    writeLocalIndex({ ...index, categories: [...index.categories, cat] });
+    return ok(cat);
   },
 
-  updateCategory: async (categoryId: string, body: Partial<Category>) => {
-    const updates: Record<string, unknown> = {};
-    if (body.Main_Category !== undefined) updates.main_category = body.Main_Category.trim();
-    if (body.Sub_Category !== undefined) {
-      const subCategory = body.Sub_Category.trim();
-      updates.sub_category = subCategory;
-      updates.name = subCategory;
-    }
-    const { error } = await supabase.from('categories').update(updates).eq('id', categoryId);
-    if (error) return err(error.message);
+  updateCategory: async (categoryId: string, body: Partial<Category>): Promise<ApiResult<null>> => {
+    const index = await ensureIndexLoaded();
+    const categories = index.categories.map(c =>
+      c.Category_ID === categoryId
+        ? {
+            ...c,
+            ...(body.Main_Category !== undefined ? { Main_Category: body.Main_Category } : {}),
+            ...(body.Sub_Category !== undefined ? { Sub_Category: body.Sub_Category } : {}),
+            ...(body.Is_Active !== undefined ? { Is_Active: body.Is_Active } : {}),
+            Updated_At: nowIso(),
+          }
+        : c
+    );
+    writeLocalIndex({ ...index, categories });
     return ok(null);
   },
 
   deactivateCategory: async (categoryId: string) => {
-    const { error } = await supabase.from('categories').update({ is_active: false }).eq('id', categoryId);
-    if (error) return err(error.message);
-    return ok(null);
+    return api.updateCategory(categoryId, { Is_Active: 'FALSE' });
   },
 
-  // ── Members ──────────────────────────────────────────────
-  // ── User Profile ─────────────────────────────────────────
-  // Each user has one profile with a display name they set themselves
+  // ── User Profile & Trip Members ──────────────────────────
   getUserProfile: async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return err('User not logged in');
-    const { data, error } = await supabase
-      .from('user_profiles')
-      .select('*')
-      .eq('id', user.id)
-      .single();
-    if (error && error.code !== 'PGRST116') return err(error.message);
-    if (!data) return ok(null as unknown as UserProfile);
+    const index = await ensureIndexLoaded();
+    const auth = getAuthConfig();
+    if (index.profile) return ok(index.profile);
+    if (!auth) return ok(null);
+    const ts = nowIso();
     return ok({
-      User_ID: data.id as string,
-      Display_Name: (data.display_name as string) || '',
-      Created_At: (data.created_at as string) || '',
-      Updated_At: (data.updated_at as string) || '',
+      User_ID: auth.user.id,
+      Display_Name: auth.user.name,
+      Created_At: ts,
+      Updated_At: ts,
     } as UserProfile);
   },
 
   upsertUserProfile: async (displayName: string) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return err('User not logged in');
-    const { error } = await supabase
-      .from('user_profiles')
-      .upsert({ id: user.id, display_name: displayName, updated_at: new Date().toISOString() });
-    if (error) return err(error.message);
-    return ok({ Display_Name: displayName });
-  },
-
-  // ── Trip Members (now based on new trip_members table) ─────
-  // Returns all participants of a trip: owner + collaborators with their display names
-  getTripMembers: async (tripId: string) => {
-    // Query the new trip_members table directly (has display_name and role)
-    const { data: members, error: membersError } = await supabase
-      .from('trip_members')
-      .select('id, user_id, role, display_name, joined_at')
-      .eq('trip_id', tripId)
-      .order('joined_at');
-    if (membersError) return err(membersError.message);
-
-    // If no members found in trip_members, fall back to old logic for backward compat
-    if (!members || members.length === 0) {
-      // Fallback: get trip owner from trips table
-      const { data: tripData, error: tripError } = await supabase
-        .from('trips')
-        .select('id, user_id, owner_display_name')
-        .eq('id', tripId)
-        .single();
-      if (tripError) return err(tripError.message);
-
-      const { data: profile } = await supabase
-        .from('user_profiles')
-        .select('display_name')
-        .eq('id', tripData.user_id)
-        .single();
-      const ownerName = tripData.owner_display_name || profile?.display_name || '擁有者';
-      return ok([{
-        Trip_Member_ID: `owner-${tripId}`,
-        Trip_ID: tripId,
-        Member_ID: tripData.user_id,
-        Member_Name: ownerName,
-        Is_Owner: true,
-        Created_At: '',
-      }] as TripMember[]);
-    }
-
-    // Map trip_members rows to TripMember interface
-    const result: TripMember[] = (members || []).map((m: any) => ({
-      Trip_Member_ID: m.id as string,
-      Trip_ID: tripId,
-      Member_ID: m.user_id as string,
-      Member_Name: (m.display_name as string) || '成員',
-      Is_Owner: m.role === 'owner',
-      Created_At: (m.joined_at as string) || '',
-    }));
-
-    return ok(result);
-  },
-
-  // Update display name for a user in a specific trip
-  // Updates trip_members.display_name for the current user in this trip
-  updateTripMemberName: async (tripId: string, _isOwner: boolean, newName: string) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return err('User not logged in');
-
-    // Update in new trip_members table (works for both owner and collaborator)
-    const { error } = await supabase
-      .from('trip_members')
-      .update({ display_name: newName })
-      .eq('trip_id', tripId)
-      .eq('user_id', user.id);
-    if (error) return err(error.message);
-
-    // Also update global user profile for consistency
-    await supabase.from('user_profiles')
-      .upsert({ id: user.id, display_name: newName, updated_at: new Date().toISOString() });
+    const index = await ensureIndexLoaded();
+    const auth = getAuthConfig();
+    const ts = nowIso();
+    const profile: UserProfile = {
+      User_ID: auth?.user.id || 'local-user',
+      Display_Name: displayName.trim(),
+      Created_At: index.profile?.Created_At || ts,
+      Updated_At: ts,
+    };
+    writeLocalIndex({ ...index, profile });
     return ok(null);
   },
 
-  // ── AI ───────────────────────────────────────────────────
+  getTripMembers: async (tripId: string) => {
+    const index = await ensureIndexLoaded();
+    const trip = index.trips.find(t => t.Trip_ID === tripId);
+    const auth = getAuthConfig();
+    const names = Array.from(new Set([
+      trip?.Owner_Display_Name || auth?.user.name || '創建者',
+      ...(trip?.Traveler_Names || []),
+    ].map(n => n.trim()).filter(Boolean)));
+
+    const ts = trip?.Created_At || nowIso();
+    const members: TripMember[] = names.map((name, i) => ({
+      Trip_Member_ID: `tm-${tripId}-${i}`,
+      Trip_ID: tripId,
+      Member_ID: i === 0 ? (auth?.user.id || 'owner') : `traveler-${name}`,
+      Member_Name: name,
+      Role: i === 0 ? 'owner' : 'collaborator',
+      Is_Owner: i === 0,
+      Created_At: ts,
+    }));
+    return ok(members);
+  },
+
+  updateTripMemberName: async (tripId: string, _isOwner: boolean, newName: string) => {
+    const trimmed = newName.trim();
+    const index = await ensureIndexLoaded();
+    const idx = index.trips.findIndex(t => t.Trip_ID === tripId);
+    if (idx !== -1) {
+      const nextTrips = [...index.trips];
+      nextTrips[idx] = { ...nextTrips[idx], Owner_Display_Name: trimmed, Updated_At: nowIso() };
+      writeLocalIndex({ ...index, trips: nextTrips });
+    }
+    return ok(null);
+  },
+
+  // ── AI Advice (Direct Gemini REST API) ───────────────────
   generateAIAdvice: async (tripId: string, signal?: AbortSignal) => {
-    if (signal?.aborted) return err('請求已取消');
-    // Fetch trip data for AI context
-    const [tripRes, itinRes, expRes] = await Promise.all([
-      api.getTripById(tripId),
-      api.getItinerary(tripId),
-      api.getExpenses(tripId),
-    ]);
-    if (signal?.aborted) return err('請求已取消');
-    const trip = tripRes.success ? (tripRes as { success: true; data: Trip }).data : null;
-    const itinerary = itinRes.success ? (itinRes as { success: true; data: ItineraryItem[] }).data : [];
-    const expenses = expRes.success ? (expRes as { success: true; data: Expense[] }).data : [];
-
-    // Build flight info
-    const flightExpenses = expenses.filter(e => e.Main_Category === '機票' || e.Sub_Category?.includes('機票'));
-    const accExpenses = expenses.filter(e => e.Main_Category === '住宿' || ['酒店','民宿','Airbnb'].some(k => e.Sub_Category?.includes(k)));
-
-    const prompt = `你是一個旅遊助手。請根據以下行程資料，提供詳細的旅遊注意事項和建議：
-
-行程名稱：${trip?.Trip_Name}
-旅遊日期：${trip?.Start_Date} 至 ${trip?.End_Date}
-基礎貨幣：${trip?.Base_Currency}
-
-航班資訊：${flightExpenses.map(f => `${f.Flight_No || ''} ${f.Departure_Location || ''}→${f.Arrival_Location || ''} ${f.Flight_Date || ''}`).join('；') || '未填寫'}
-住宿資訊：${accExpenses.map(a => `${a.Sub_Category || ''} ${a.Accommodation_Address || ''} (${a.Check_In_Date || ''}~${a.Check_Out_Date || ''})`).join('；') || '未填寫'}
-每日行程：${itinerary.slice(0, 30).map(i => `第${i.Day_Number}天 ${i.Time || ''} ${i.Activity}`).join('、')}
-支出概況：共 ${expenses.length} 筆，總計 ${expenses.reduce((s, e) => s + Number(e.Base_Amount || 0), 0).toFixed(0)} ${trip?.Base_Currency}
-
-請用繁體中文回答，提供以下方面的實用建議（每點用 ## 標題分隔）：
-1. 入境要求（簽證、護照有效期）
-2. 當地天氣與穿著建議
-3. 交通注意事項
-4. 住宿注意事項
-5. 文化禮儀與當地習俗
-6. 緊急聯絡資訊
-7. 行李打包建議
-8. 其他重要提示`;
-
-    const controller = new AbortController();
-    const abortFromCaller = () => controller.abort();
-    signal?.addEventListener('abort', abortFromCaller, { once: true });
-    const timeout = setTimeout(() => controller.abort(), 45_000);
     try {
-      // Call Supabase Edge Function as secure proxy
-      const { data: sessionData } = await supabase.auth.getSession();
-      const token = sessionData?.session?.access_token || '';
-      const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined) || 'https://skrdhktjyiiipxcuxknk.supabase.co';
-      const anonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || '';
-      const res = await fetch(`${supabaseUrl}/functions/v1/ai-advice`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
-          'apikey': anonKey,
+      const [tripRes, itiRes, fliRes, accRes, expRes] = await Promise.all([
+        api.getTripById(tripId),
+        api.getItinerary(tripId),
+        api.getFlights(tripId),
+        api.getAccommodations(tripId),
+        api.getExpenses(tripId),
+      ]);
+      if (!tripRes.success) return err('找不到行程資料');
+
+      const { advice, model } = await generateTripAdviceWithGemini(
+        {
+          trip: tripRes.data,
+          itinerary: itiRes.success ? itiRes.data : [],
+          flights: fliRes.success ? fliRes.data : [],
+          accommodations: accRes.success ? accRes.data : [],
+          expenses: expRes.success ? expRes.data : [],
         },
-        body: JSON.stringify({ prompt }),
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        let message = '';
-        try {
-          const payload = await res.json() as { error?: unknown };
-          message = typeof payload.error === 'string' ? payload.error : '';
-        } catch {
-          // Keep the concise fallback below when a proxy returns non-JSON text.
-        }
-        throw new Error(message || `AI 服務暫時不可用（${res.status}）`);
-      }
-      const data = await res.json();
-      if (data.error) throw new Error(data.error);
-      const result = { ...ok(data.text as string), model: data.model };
-      return result;
-    } catch (e: unknown) {
-      const msg = controller.signal.aborted
-        ? (signal?.aborted ? '請求已取消' : 'AI 生成逾時，請稍後再試')
-        : (e instanceof Error ? e.message : 'AI 服務暫時不可用');
-      return err(msg);
-    } finally {
-      clearTimeout(timeout);
-      signal?.removeEventListener('abort', abortFromCaller);
-    }
-  },
-
-  // ── Receipt analysis ─────────────────────────────────────
-  // Image data is sent only to the authenticated Edge Function for one-time
-  // analysis. The client never receives or stores any AI-provider credential.
-  analyzeReceipt: async (
-    tripId: string,
-    imageDataUrl: string,
-    mimeType: string,
-    categoryOptions: Array<{ mainCategory: string; subCategory: string }>,
-    signal?: AbortSignal,
-  ) => {
-    try {
-      if (!tripId || !imageDataUrl || !mimeType.startsWith('image/')) return err('請選擇有效的收據圖片');
-      const { data, error } = await supabase.functions.invoke('receipt-analysis', {
-        body: { tripId, imageDataUrl, mimeType, categoryOptions },
         signal,
-        timeout: 30_000,
-      });
-      if (error) {
-        // FunctionsHttpError normally contains the Edge Function's JSON response
-        // in `context`; prefer that safe, actionable message over Supabase's
-        // generic "non-2xx" wrapper.
-        const context = (error as unknown as { context?: Response }).context;
-        if (context) {
-          try {
-            const payload = await context.clone().json() as { error?: unknown };
-            if (typeof payload.error === 'string' && payload.error.trim()) return err(payload.error);
-          } catch {
-            // The response was not JSON; use the generic transport error below.
-          }
-        }
-        const message = error.message || '';
-        if (/failed to send a request to the edge function|functionsfetcherror/i.test(message)) {
-          return err('收據圖片未能傳送到辨識服務。請確認網絡後重試；系統會先在此裝置壓縮相片。');
-        }
-        return err(message || '收據辨識服務暫時不可用');
-      }
-      if (data?.error) return err(String(data.error));
-      return ok(data as ReceiptAnalysis);
+      );
+      return { success: true as const, data: advice, model };
     } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : '';
-      if (/failed to send a request to the edge function|functionsfetcherror/i.test(message)) {
-        return err('收據圖片未能傳送到辨識服務。請確認網絡後重試；系統會先在此裝置壓縮相片。');
-      }
-      return err(message || '收據辨識服務暫時不可用');
+      if (e instanceof DOMException && e.name === 'AbortError') throw e;
+      return err(e instanceof Error ? e.message : 'AI 建議生成失敗');
     }
   },
 
-  // ── Expense Reorder ─────────────────────────────────────
-  // tripId is required to scope updates and prevent cross-trip manipulation (defence-in-depth)
-  reorderExpenses: async (tripId: string, orderedIds: string[]) => {
-    if (!tripId) return err('tripId is required for reorderExpenses');
+  // ── Receipt Analysis (Direct Gemini REST API) ────────────
+  analyzeReceipt: async (
+    imageDataUrl: string,
+    tripId: string,
+    baseCurrency: string,
+    categories: Array<{ Main_Category?: string; Sub_Category?: string; mainCategory?: string; subCategory?: string }>,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ReceiptAnalysis>> => {
+    void tripId;
     try {
-      // Update sort_order for each expense, scoped to the specific trip
-      const updates = orderedIds.map((id, idx) =>
-        supabase
-          .from('expenses')
-          .update({ sort_order: idx })
-          .eq('id', id)
-          .eq('trip_id', tripId)  // ← scope to trip for defence-in-depth
-      );
-      await Promise.all(updates);
-      return ok(null);
+      const data = await analyzeReceiptWithGemini({ imageDataUrl, baseCurrency, categories }, signal);
+      return ok(data);
     } catch (e: unknown) {
-      return err(e instanceof Error ? e.message : 'Reorder failed');
+      if (e instanceof DOMException && e.name === 'AbortError') throw e;
+      return err(e instanceof Error ? e.message : '收據辨識失敗');
     }
+  },
+
+  // ── Reorder Expenses ─────────────────────────────────────
+  reorderExpenses: async (tripId: string, orderedIds: string[]) => {
+    const bundle = readLocalTripBundle(tripId);
+    const orderMap = new Map(orderedIds.map((id, idx) => [id, idx]));
+    const expenses = [...bundle.expenses].sort((a, b) => {
+      const ia = orderMap.get(a.Expense_ID) ?? Number.MAX_SAFE_INTEGER;
+      const ib = orderMap.get(b.Expense_ID) ?? Number.MAX_SAFE_INTEGER;
+      return ia - ib;
+    });
+    writeLocalTripBundle(tripId, { ...bundle, expenses });
+    return ok(null);
   },
 
   // ── Exchange Rate ────────────────────────────────────────
@@ -1497,88 +855,50 @@ export const api = {
     return ok({ rate, from, to, date: String(date || '').slice(0, 10) });
   },
 
-  // ── Packing List (Cloud Sync with graceful fallback) ─────
+  // ── Packing List (GitHub Repo + Local Cache Sync) ────────
   getPackingItems: async (tripId: string) => {
-    const { data, error } = await supabase
-      .from('packing_items')
-      .select('id, name, category, checked')
-      .eq('trip_id', tripId)
-      .order('created_at', { ascending: true });
-    if (error) return err(error.message);
-    return ok((data || []).map(row => ({
-      id: String(row.id),
-      name: String(row.name || ''),
-      category: String(row.category || '其他'),
-      checked: Boolean(row.checked),
-    })) as PackingItem[]);
+    const bundle = await ensureTripBundleLoaded(tripId);
+    return ok(bundle.packingItems || []);
   },
 
   createPackingItem: async (tripId: string, item: Omit<PackingItem, 'id'>) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    const { data, error } = await supabase
-      .from('packing_items')
-      .insert({
-        trip_id: tripId,
-        name: item.name,
-        category: item.category,
-        checked: item.checked,
-        created_by: user?.id || null,
-      })
-      .select('id, name, category, checked')
-      .single();
-    if (error || !data) return err(error?.message || '新增打包項目失敗');
-    return ok({
-      id: String(data.id),
-      name: String(data.name),
-      category: String(data.category),
-      checked: Boolean(data.checked),
-    } as PackingItem);
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const created: PackingItem = {
+      id: newId(),
+      name: item.name,
+      category: item.category,
+      checked: item.checked,
+    };
+    writeLocalTripBundle(tripId, { ...bundle, packingItems: [...(bundle.packingItems || []), created] });
+    return ok(created);
   },
 
   bulkCreatePackingItems: async (tripId: string, items: Array<Omit<PackingItem, 'id'>>) => {
-    if (items.length === 0) return ok([] as PackingItem[]);
-    const { data: { user } } = await supabase.auth.getUser();
-    const { data, error } = await supabase
-      .from('packing_items')
-      .insert(items.map(item => ({
-        trip_id: tripId,
-        name: item.name,
-        category: item.category,
-        checked: item.checked,
-        created_by: user?.id || null,
-      })))
-      .select('id, name, category, checked');
-    if (error) return err(error.message);
-    return ok((data || []).map(row => ({
-      id: String(row.id),
-      name: String(row.name),
-      category: String(row.category),
-      checked: Boolean(row.checked),
-    })) as PackingItem[]);
+    const bundle = await ensureTripBundleLoaded(tripId);
+    const created: PackingItem[] = items.map(item => ({
+      id: newId(),
+      name: item.name,
+      category: item.category,
+      checked: item.checked,
+    }));
+    writeLocalTripBundle(tripId, { ...bundle, packingItems: [...(bundle.packingItems || []), ...created] });
+    return ok(created);
   },
 
   updatePackingItem: async (id: string, updates: Partial<Pick<PackingItem, 'name' | 'category' | 'checked'>>) => {
-    const { error } = await supabase
-      .from('packing_items')
-      .update({ ...updates, updated_at: new Date().toISOString() })
-      .eq('id', id);
-    if (error) return err(error.message);
+    const tripId = findTripIdForRecord(b => (b.packingItems || []).some(p => p.id === id));
+    if (!tripId) return ok(null);
+    const bundle = readLocalTripBundle(tripId);
+    const packingItems = (bundle.packingItems || []).map(p => (p.id === id ? { ...p, ...updates } : p));
+    writeLocalTripBundle(tripId, { ...bundle, packingItems });
     return ok(null);
   },
 
   deletePackingItem: async (id: string) => {
-    const { error } = await supabase
-      .from('packing_items')
-      .delete()
-      .eq('id', id);
-    if (error) return err(error.message);
+    const tripId = findTripIdForRecord(b => (b.packingItems || []).some(p => p.id === id));
+    if (!tripId) return ok(null);
+    const bundle = readLocalTripBundle(tripId);
+    writeLocalTripBundle(tripId, { ...bundle, packingItems: (bundle.packingItems || []).filter(p => p.id !== id) });
     return ok(null);
   },
 };
-
-// Keep backward compatibility: export normalizeDateStr
-export function normalizeDateStr(d: string | null | undefined): string {
-  if (!d) return '';
-  if (d.includes('T')) return d.slice(0, 10);
-  return d;
-}
