@@ -1,10 +1,11 @@
-import { useState, useEffect } from 'react';
-import { Settings, User, Tag, Check, FolderGit2, Sparkles, RefreshCw } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { Settings, User, Tag, Check, FolderGit2, Sparkles, RefreshCw, DatabaseBackup, Copy, Upload, Download } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/supabaseApi';
 import { getStoredGeminiApiKey, setStoredGeminiApiKey } from '../lib/geminiClient';
 import { ensureIndexLoaded, flushPendingGitHubWrites } from '../lib/githubStorage';
+import { exportAllDataAsJson, importDataFromJson, SUPABASE_EXPORT_SQL } from '../lib/dataMigration';
 import { CategoryManager } from '../components/CategoryManager';
 import { Button, Card, Input, Spinner } from '../components/ui';
 
@@ -24,6 +25,11 @@ export default function SettingsPage() {
 
   // Gemini API Key state (stored locally for AI 助手 & 收據辨識)
   const [geminiKey, setGeminiKey] = useState(() => getStoredGeminiApiKey());
+
+  // Supabase / JSON migration state
+  const [importJsonText, setImportJsonText] = useState('');
+  const [importingData, setImportingData] = useState(false);
+  const importFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     fetchUserProfile();
@@ -88,6 +94,45 @@ export default function SettingsPage() {
   const handleSaveGeminiKey = () => {
     setStoredGeminiApiKey(geminiKey);
     showToast(geminiKey.trim() ? 'Gemini API Key 已儲存於此裝置' : '已清除 Gemini API Key');
+  };
+
+  const handleCopyExportSql = async () => {
+    try {
+      await navigator.clipboard.writeText(SUPABASE_EXPORT_SQL);
+      showToast('已複製 Supabase 匯出 SQL，請貼到 Supabase SQL Editor 執行');
+    } catch {
+      showToast('複製失敗', 'error');
+    }
+  };
+
+  const handleImportJson = async () => {
+    if (!importJsonText.trim()) {
+      showToast('請先貼上 JSON 或選擇 .json 檔案', 'error');
+      return;
+    }
+    setImportingData(true);
+    try {
+      const summary = await importDataFromJson(importJsonText);
+      await Promise.all([fetchTrips(), fetchCategories(), fetchUserProfile()]);
+      setImportJsonText('');
+      showToast(`匯入成功！共 ${summary.tripsCount} 個行程、${summary.itineraryCount} 筆景點、${summary.expensesCount} 筆支出（已同步至 GitHub）`);
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : '匯入失敗，請確認 JSON 格式正確', 'error');
+    } finally {
+      setImportingData(false);
+    }
+  };
+
+  const handleExportBackup = () => {
+    const json = exportAllDataAsJson();
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `trip-webapp-backup_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('完整備份檔已下載');
   };
 
   return (
@@ -163,6 +208,63 @@ export default function SettingsPage() {
             </Button>
           </div>
         )}
+      </Card>
+
+      {/* 從舊版 Supabase / JSON 備份匯入與匯出 */}
+      <Card className="p-5">
+        <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#fff3c4] text-[#9a7100]">
+              <DatabaseBackup size={16} />
+            </span>
+            <h2 className="font-bold text-[#111111]">資料遷移與備份（Supabase / JSON）</h2>
+          </div>
+          <Button size="sm" variant="outline" onClick={handleExportBackup}>
+            <Download size={13} /> 匯出完整備份
+          </Button>
+        </div>
+        <p className="text-xs leading-5 text-slate-500 mb-3">
+          要搬移舊版 Supabase 的所有行程與支出：先按下方「複製匯出 SQL」→ 在 Supabase SQL Editor 執行並複製 JSON 結果 → 貼到下方輸入框按「開始匯入」。
+        </p>
+        <div className="flex flex-wrap gap-2 mb-3">
+          <Button size="sm" variant="outline" onClick={() => void handleCopyExportSql()}>
+            <Copy size={13} /> 1. 複製 Supabase 匯出 SQL
+          </Button>
+          <input
+            ref={importFileRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={async e => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              const txt = await file.text();
+              setImportJsonText(txt);
+              showToast(`已載入 ${file.name}，請按「開始匯入」`);
+              e.target.value = '';
+            }}
+          />
+          <Button size="sm" variant="outline" onClick={() => importFileRef.current?.click()}>
+            <Upload size={13} /> 或選擇 .json 檔
+          </Button>
+        </div>
+        <textarea
+          rows={4}
+          value={importJsonText}
+          onChange={e => setImportJsonText(e.target.value)}
+          placeholder='貼上 Supabase SQL Editor 匯出的 JSON（或 Trip-WebApp 備份 JSON）...'
+          className="w-full rounded-xl border border-[#c9c1af] bg-white p-3 font-mono text-xs text-slate-800 focus:border-[#111111] focus:outline-none focus:ring-2 focus:ring-[#ffc91a]"
+        />
+        <div className="mt-3 flex justify-end">
+          <Button
+            size="sm"
+            onClick={() => void handleImportJson()}
+            loading={importingData}
+            disabled={!importJsonText.trim()}
+          >
+            <Upload size={13} /> 2. 開始匯入並同步至 GitHub
+          </Button>
+        </div>
       </Card>
 
       {/* Gemini API Key（AI 助手與收據辨識） */}
